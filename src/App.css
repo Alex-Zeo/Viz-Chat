@@ -1,0 +1,329 @@
+/* ── Design Tokens ──────────────────────────────────────────────── */
+:root {
+  --bg: #0f172a;
+  --surface: #1e293b;
+  --border: #334155;
+  --text: #f1f5f9;
+  --muted: #94a3b8;
+  --blue: #56b4e9;
+  --green: #009e73;
+  --yellow: #f0e442;
+  --red: #cc3333;
+  --font: 'Inter', system-ui, -apple-system, sans-serif;
+  --radius: 8px;
+  --radius-sm: 4px;
+}
+
+/* ── Reset ──────────────────────────────────────────────────────── */
+*, *::before, *::after {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+html, body, #root {
+  width: 100vw;
+  height: 100vh;
+  overflow: hidden;
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--font);
+  font-size: 14px;
+}
+
+/* ── App Layout ─────────────────────────────────────────────────── */
+.app-layout {
+  display: grid;
+  grid-template-columns: 1fr 1fr 1fr 1fr 320px;
+  grid-template-rows: 1fr auto;
+  grid-template-areas:
+    "compositor compositor compositor compositor sidebar"
+    "statusbar  statusbar  statusbar  statusbar  statusbar";
+  width: 100vw;
+  height: 100vh;
+  gap: 0;
+}
+
+.compositor-area {
+  grid-area: compositor;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  padding: 12px;
+  gap: 10px;
+}
+
+.sidebar-area {
+  grid-area: sidebar;
+  display: flex;
+  flex-direction: column;
+  border-left: 1px solid var(--border);
+  background: var(--surface);
+  overflow: hidden;
+}
+
+.status-bar-area {
+  grid-area: statusbar;
+  border-top: 1px solid var(--border);
+}
+
+/* ── Compositor Header ──────────────────────────────────────────── */
+.compositor-header {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-shrink: 0;
+}
+
+.stage-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 4px 10px;
+  border-radius: 100px;
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  color: var(--muted);
+  transition: all 0.3s ease;
+}
+
+.stage-badge[data-stage="idle"] { color: var(--muted); }
+.stage-badge[data-stage="parsing"],
+.stage-badge[data-stage="probing"],
+.stage-badge[data-stage="ranking"],
+.stage-badge[data-stage="assigning"] {
+  color: var(--yellow);
+  border-color: var(--yellow);
+}
+.stage-badge[data-stage="building"],
+.stage-badge[data-stage="composing"],
+.stage-badge[data-stage="answering"] {
+  color: var(--blue);
+  border-color: var(--blue);
+}
+.stage-badge[data-stage="done"] {
+  color: var(--green);
+  border-color: var(--green);
+}
+
+/* ── Compositor Grid ────────────────────────────────────────────── */
+.compositor-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  grid-template-rows: 1fr 1fr;
+  gap: 10px;
+  flex: 1;
+  overflow: hidden;
+}
+
+/* ── Panel Frame ────────────────────────────────────────────────── */
+.panel-frame {
+  position: relative;
+  border-radius: var(--radius);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.panel-frame.panel-empty {
+  border-color: var(--border);
+}
+
+.panel-frame.panel-building {
+  border-color: var(--blue);
+  box-shadow: 0 0 0 1px var(--blue), 0 0 16px rgba(86, 180, 233, 0.15);
+  animation: border-pulse 2s ease-in-out infinite;
+}
+
+.panel-frame.panel-complete {
+  border-color: var(--green);
+  box-shadow: 0 0 0 1px var(--green);
+}
+
+@keyframes border-pulse {
+  0%, 100% { box-shadow: 0 0 0 1px var(--blue), 0 0 16px rgba(86, 180, 233, 0.15); }
+  50%       { box-shadow: 0 0 0 1px var(--blue), 0 0 28px rgba(86, 180, 233, 0.35); }
+}
+
+.panel-empty-content {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  height: 100%;
+  gap: 12px;
+  color: var(--muted);
+}
+
+.panel-label {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--muted);
+}
+
+/* Shimmer skeleton */
+.shimmer {
+  width: 80%;
+  height: 120px;
+  border-radius: var(--radius-sm);
+  background: linear-gradient(
+    90deg,
+    var(--border) 0%,
+    #475569 50%,
+    var(--border) 100%
+  );
+  background-size: 200% 100%;
+  animation: shimmer 1.8s ease-in-out infinite;
+}
+
+@keyframes shimmer {
+  0%   { background-position: -200% 0; }
+  100% { background-position:  200% 0; }
+}
+
+.panel-iframe {
+  width: 100%;
+  height: 100%;
+  border: none;
+  flex: 1;
+  min-height: 0;
+  background: #0d1117;
+}
+
+/* Panel status overlay */
+.panel-overlay {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  background: rgba(15, 23, 42, 0.85);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 4px 8px;
+  font-size: 11px;
+  color: var(--muted);
+  backdrop-filter: blur(4px);
+  pointer-events: none;
+}
+
+.panel-overlay.building { color: var(--blue); border-color: var(--blue); }
+.panel-overlay.complete { color: var(--green); border-color: var(--green); }
+.panel-overlay.failed   { color: var(--red); border-color: var(--red); }
+
+.iteration-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+  animation: blink 1s ease-in-out infinite;
+}
+
+@keyframes blink {
+  0%, 100% { opacity: 1; }
+  50%       { opacity: 0.3; }
+}
+
+.checkmark {
+  color: var(--green);
+  font-size: 13px;
+}
+
+/* ── Status Bar ─────────────────────────────────────────────────── */
+.status-bar {
+  display: flex;
+  align-items: center;
+  gap: 24px;
+  padding: 8px 16px;
+  background: var(--surface);
+  color: var(--muted);
+  font-size: 12px;
+  font-family: 'JetBrains Mono', 'Fira Code', monospace;
+}
+
+.status-item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.status-value {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.status-label {
+  color: var(--muted);
+}
+
+.status-divider {
+  width: 1px;
+  height: 16px;
+  background: var(--border);
+}
+
+/* ── Company Selector ───────────────────────────────────────────── */
+.company-selector {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.company-selector label {
+  font-size: 12px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.company-select {
+  appearance: none;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  color: var(--text);
+  font-family: var(--font);
+  font-size: 13px;
+  padding: 6px 28px 6px 10px;
+  cursor: pointer;
+  min-width: 200px;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12'%3E%3Cpath fill='%2394a3b8' d='M6 8L1 3h10z'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 8px center;
+}
+
+.company-select:focus {
+  outline: none;
+  border-color: var(--blue);
+  box-shadow: 0 0 0 2px rgba(86, 180, 233, 0.2);
+}
+
+.company-select option {
+  background: var(--surface);
+  color: var(--text);
+}
+
+/* ── CopilotKit sidebar override ────────────────────────────────── */
+.copilotKitSidebar {
+  position: static !important;
+  height: 100% !important;
+  width: 100% !important;
+  border: none !important;
+  border-radius: 0 !important;
+  box-shadow: none !important;
+}
+
+.copilotKitSidebarContentWrapper {
+  height: 100% !important;
+}
+
+.sidebar-area .copilotKitSidebar,
+.sidebar-area [class*="copilotKit"] {
+  height: 100%;
+}
