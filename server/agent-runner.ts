@@ -1,0 +1,151 @@
+import puppeteer from 'puppeteer-core';
+import type { Browser, Page } from 'puppeteer-core';
+import { join, dirname } from 'path';
+import { fileURLToPath } from 'url';
+import { mkdirSync } from 'fs';
+import { buildAgentHTML } from './design-tokens.js';
+import type { Frame, PanelEval } from './types.js';
+
+const __dirname = dirname(fileURLToPath(import.meta.url));
+const SCREENSHOTS_DIR = join(__dirname, '..', 'screenshots');
+const CHROME_URL = 'http://127.0.0.1:9222';
+
+export interface AgentConnection {
+  browser: Browser;
+  page: Page;
+  agentId: string;
+}
+
+export async function connectAgent(agentId: string): Promise<AgentConnection> {
+  const browser = await puppeteer.connect({ browserURL: CHROME_URL });
+  const page = await browser.newPage();
+  await page.setViewport({ width: 1280, height: 900 });
+  return { browser, page, agentId };
+}
+
+export async function initAgentPage(conn: AgentConnection, title: string): Promise<void> {
+  const html = buildAgentHTML({ title });
+  await conn.page.setContent(html, { waitUntil: 'load' });
+
+  // Wait for ECharts CDN to load and the inline init script to run
+  await conn.page.waitForFunction(
+    () =>
+      typeof (window as unknown as Record<string, unknown>)['echarts'] !== 'undefined' &&
+      (window as unknown as Record<string, unknown>)['echarts'] !== null,
+    { timeout: 15000 },
+  );
+
+  // Verify the chart instance was created by the inline script
+  await conn.page.waitForFunction(
+    () => {
+      const echarts = (window as unknown as Record<string, unknown>)['echarts'] as {
+        getInstanceByDom: (el: Element | null) => unknown;
+      };
+      return echarts.getInstanceByDom(document.getElementById('chart')) !== null;
+    },
+    { timeout: 5000 },
+  );
+}
+
+export async function renderEChartsConfig(
+  conn: AgentConnection,
+  echartsOption: object,
+): Promise<void> {
+  await conn.page.evaluate((option: object) => {
+    const echarts = (window as unknown as Record<string, unknown>)['echarts'] as {
+      getInstanceByDom: (el: Element | null) => {
+        setOption: (opt: object, opts: object) => void;
+      } | null;
+    };
+    const instance = echarts.getInstanceByDom(document.getElementById('chart'));
+    if (!instance) {
+      throw new Error('ECharts instance not found on #chart');
+    }
+    instance.setOption(option, { notMerge: true });
+  }, echartsOption);
+
+  // Give ECharts time to finish rendering/animations before capture
+  await new Promise<void>((resolve) => setTimeout(resolve, 100));
+}
+
+export async function captureFrame(
+  conn: AgentConnection,
+  iteration: number,
+  echartsOption: object,
+  eval_: PanelEval,
+): Promise<Frame> {
+  mkdirSync(SCREENSHOTS_DIR, { recursive: true });
+  const screenshotPath = join(SCREENSHOTS_DIR, `${conn.agentId}-iter${iteration}.png`);
+
+  await conn.page.screenshot({ path: screenshotPath, type: 'png' });
+  const html = await conn.page.content();
+
+  return {
+    iteration,
+    timestamp: Date.now(),
+    html,
+    echartsOption,
+    eval: eval_,
+    screenshotPath,
+  };
+}
+
+export async function updateFooter(
+  conn: AgentConnection,
+  iteration: number,
+  totalIterations: number,
+  pqi: number,
+  pillars: PanelEval['pillars'],
+  status: 'building' | 'converged',
+  fixDescription?: string,
+): Promise<void> {
+  await conn.page.evaluate(
+    (
+      iter: number,
+      total: number,
+      pqiVal: number,
+      pillarsVal: PanelEval['pillars'],
+      statusVal: 'building' | 'converged',
+      fixDesc: string | undefined,
+    ) => {
+      const iterLabel = document.getElementById('iter-label');
+      if (iterLabel) iterLabel.textContent = `iter ${iter}/${total}`;
+
+      const pqiDisplay = document.getElementById('pqi-display');
+      if (pqiDisplay) pqiDisplay.textContent = `PQI: ${pqiVal.toFixed(2)}`;
+
+      const pillarsDisplay = document.getElementById('pillars-display');
+      if (pillarsDisplay) {
+        const parts = (Object.keys(pillarsVal) as Array<keyof typeof pillarsVal>).map(
+          (k) => `${k}:${(pillarsVal[k] * 10).toFixed(0)}`,
+        );
+        pillarsDisplay.textContent = parts.join(' ');
+      }
+
+      const statusIndicator = document.getElementById('status-indicator');
+      if (statusIndicator) {
+        statusIndicator.className = statusVal;
+        statusIndicator.textContent = '●';
+      }
+
+      const fixDescEl = document.getElementById('fix-description');
+      if (fixDescEl) fixDescEl.textContent = fixDesc ?? '';
+
+      const progressFill = document.getElementById('progress-fill');
+      if (progressFill) {
+        const pct = total > 0 ? (iter / total) * 100 : 0;
+        (progressFill as HTMLElement).style.width = `${pct}%`;
+      }
+    },
+    iteration,
+    totalIterations,
+    pqi,
+    pillars,
+    status,
+    fixDescription,
+  );
+}
+
+export async function disconnectAgent(conn: AgentConnection): Promise<void> {
+  conn.browser.disconnect();
+}
