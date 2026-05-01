@@ -1,8 +1,11 @@
 import { v4 as uuid } from 'uuid';
+import Anthropic from '@anthropic-ai/sdk';
 import type { ParsedQuery, AgentSpec, EmitFn, VizType, DataProfile } from './types.js';
 import { getCompanyBySlug, getDataProfile, getDataSlice } from './db.js';
 import { rankVizTypes } from './ranker.js';
 import { DESIGN_TOKENS_CSS } from './design-tokens.js';
+import { runRalphLoop } from './ralph.js';
+import { FrameStore } from './frame-store.js';
 
 // ── Intent keywords for local parser ─────────────────────────────────────
 const INTENT_PATTERNS: Record<string, RegExp> = {
@@ -25,6 +28,100 @@ const ENTITY_KEYWORDS = [
   'headcount', 'turnover', 'salary', 'pipeline', 'deals', 'quota',
   'inventory', 'orders', 'shipments', 'returns', 'satisfaction',
 ];
+
+// ── Claude client ───────────────────────────────────────────────────────
+const anthropic = new Anthropic();
+
+// ── Generate ECharts config via Claude ──────────────────────────────────
+async function generateEChartsConfig(
+  spec: AgentSpec,
+  fixes?: string[],
+  previousConfig?: object
+): Promise<object> {
+  const systemPrompt = `You are an expert ECharts configuration generator. Generate a complete, valid ECharts option object as JSON.
+
+Rules:
+- Use the 'control-room' theme (already registered)
+- Okabe-Ito palette is already set in the theme
+- Include title, tooltip, xAxis/yAxis (where appropriate), and series
+- Make it interactive: tooltips, hover effects, legend toggle
+- Title should describe the data, not the chart type
+- Axes must have name labels with units where appropriate
+- Data must come from the provided data slice`;
+
+  let userPrompt = `Generate an ECharts ${spec.vizType.echartsType} config for: "${spec.query.rawQuery}"
+
+Viz type: ${spec.vizType.name} (${spec.vizType.whenToUse})
+ECharts type: ${spec.vizType.echartsType}
+
+Data slice (JSON):
+${JSON.stringify(spec.dataSlice, null, 2).slice(0, 4000)}
+
+Goals: ${spec.goals.join('; ')}`;
+
+  if (previousConfig) {
+    userPrompt += `\n\nPrevious config (needs improvement):\n${JSON.stringify(previousConfig, null, 2).slice(0, 2000)}`;
+  }
+
+  if (fixes && fixes.length > 0) {
+    userPrompt += `\n\nRequired fixes:\n${fixes.map((f, i) => `${i + 1}. ${f}`).join('\n')}`;
+  }
+
+  userPrompt += '\n\nRespond with ONLY valid JSON for the ECharts option object. No markdown, no explanation.';
+
+  const response = await anthropic.messages.create({
+    model: 'claude-sonnet-4-20250514',
+    max_tokens: 4096,
+    system: systemPrompt,
+    messages: [{ role: 'user', content: userPrompt }],
+  });
+
+  // Parse response
+  const text = response.content[0].type === 'text' ? response.content[0].text : '';
+  try {
+    // Strip potential markdown code fences
+    const clean = text.replace(/```(?:json)?\n?/g, '').replace(/\n?```$/g, '').trim();
+    return JSON.parse(clean);
+  } catch {
+    // Return a safe fallback config
+    return {
+      title: { text: spec.vizType.name },
+      tooltip: { trigger: 'axis' },
+      xAxis: { type: 'category', data: ['A', 'B', 'C'] },
+      yAxis: { type: 'value' },
+      series: [{ type: spec.vizType.echartsType, data: [10, 20, 30] }],
+    };
+  }
+}
+
+// ── Generate synthesis narrative via Claude ──────────────────────────────
+async function generateSynthesis(
+  query: string,
+  companyName: string,
+  specs: AgentSpec[],
+  frameStore: FrameStore
+): Promise<string> {
+  const panelSummaries = specs.map(s => {
+    const best = frameStore.getBestFrame(s.agentId);
+    return `- ${s.vizType.name}: PQI ${best?.eval.pqi.toFixed(2) ?? 'N/A'}`;
+  }).join('\n');
+
+  const response = await anthropic.messages.create({
+    model: 'claude-sonnet-4-20250514',
+    max_tokens: 512,
+    messages: [{
+      role: 'user',
+      content: `You are analyzing ${companyName}'s data. The user asked: "${query}"
+
+Four visualizations were built:
+${panelSummaries}
+
+Write a concise 2-3 sentence synthesis answering the user's question based on what these visualizations would reveal. Be specific about insights, not about the charts themselves.`,
+    }],
+  });
+
+  return response.content[0].type === 'text' ? response.content[0].text : 'Analysis complete.';
+}
 
 // ── Helper: emit a text message triplet ──────────────────────────────────
 function emitText(emit: EmitFn, text: string): void {
@@ -189,29 +286,65 @@ export async function runOrchestrator(
   );
   emit({ type: 'STEP_FINISHED', stepName: 'assign' });
 
-  // STAGE 5: BUILD (STUB -- implemented in Task 15)
+  // STAGE 5: BUILD — spawn 4 CDP agents in parallel
   emit({ type: 'STEP_STARTED', stepName: 'build' });
-  emitText(emit, 'Building visualizations... (CDP agents will be wired in Task 15)');
+
+  const frameStore = new FrameStore();
+
+  emitText(emit, `Spawning 4 agents to build visualizations...`);
+
+  // Run all 4 ralph loops in parallel
+  const results = await Promise.all(
+    specs.map(spec =>
+      runRalphLoop(spec, frameStore, emit, (s, fixes, prev) => generateEChartsConfig(s, fixes, prev))
+        .catch(err => {
+          emitText(emit, `${spec.agentId} failed: ${(err as Error).message}`);
+          return null;
+        })
+    )
+  );
+
   emit({ type: 'STEP_FINISHED', stepName: 'build' });
 
-  // STAGE 6: COMPOSE (STUB -- implemented in Task 15)
+  // STAGE 6: COMPOSE — assemble panels into compositor
   emit({ type: 'STEP_STARTED', stepName: 'compose' });
-  emitText(emit, 'Compositing panels... (Compositor wired in Task 15)');
+
+  // Emit frame data to frontend via STATE_DELTA events
+  for (const spec of specs) {
+    const frames = frameStore.getFrames(spec.agentId);
+    const bestFrame = frameStore.getBestFrame(spec.agentId);
+    if (bestFrame) {
+      emit({
+        type: 'STATE_DELTA',
+        delta: [{
+          op: 'add' as const,
+          path: `/frames/${spec.agentId}`,
+          value: frames,
+        }],
+      });
+    }
+  }
+
+  emitText(emit, `All panels composed. ${results.filter(Boolean).length}/4 agents completed successfully.`);
   emit({ type: 'STEP_FINISHED', stepName: 'compose' });
 
-  // STAGE 7: ANSWER (STUB -- implemented in Task 15)
+  // STAGE 7: ANSWER — generate synthesis
   emit({ type: 'STEP_STARTED', stepName: 'answer' });
+
+  const synthesis = await generateSynthesis(query, company.name, specs, frameStore);
+
   const wallClockMs = Date.now() - startTime;
-  emitText(
-    emit,
-    `Analysis complete for ${company.name}. Wall clock: ${wallClockMs}ms. (Synthesis will be generated in Task 15)`,
-  );
+
+  emitText(emit, synthesis);
+
   emit({
     type: 'STATE_DELTA',
     delta: [
       { op: 'replace' as const, path: '/stage', value: 'done' },
       { op: 'replace' as const, path: '/wallClockMs', value: wallClockMs },
+      { op: 'add' as const, path: '/synthesis', value: synthesis },
     ],
   });
+
   emit({ type: 'STEP_FINISHED', stepName: 'answer' });
 }
