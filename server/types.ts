@@ -1,0 +1,103 @@
+export interface Company {
+  id: number;
+  slug: string;
+  name: string;
+  sector: string;
+  tagline: string;
+}
+
+export interface DataProfile {
+  tables: string[];
+  columns: Record<string, { dtype: string; cardinality: number; nullable: boolean }>;
+  rows: number;
+  timeRange?: { start: string; end: string };
+  segments?: string[];
+}
+
+export interface ParsedQuery {
+  intents: string[];
+  entities: string[];
+  rawQuery: string;
+}
+
+export interface VizType {
+  id: string;
+  name: string;
+  category: string;
+  echartsType: string;
+  whenToUse: string;
+  whenToAvoid: string;
+  dataRequirements: {
+    minSeries: number;
+    maxSeries?: number;
+    requiresTime?: boolean;
+    requiresCategorical?: boolean;
+    requiresNumeric?: boolean;
+    minDataPoints?: number;
+  };
+}
+
+export interface VizScore {
+  vizType: VizType;
+  relevance: number;
+  fit: number;
+  diversity: number;
+  total: number;
+}
+
+export interface AgentSpec {
+  agentId: string;
+  vizType: VizType;
+  dataSlice: Record<string, unknown>;
+  goals: string[];
+  designTokens: string;
+  query: ParsedQuery;
+  companySlug: string;
+}
+
+export interface PanelEval {
+  pqi: number;
+  pillars: {
+    Q: number;
+    D: number;
+    F: number;
+    I: number;
+    A: number;
+    P: number;
+  };
+  fixes: string[];
+  mechanicalScore: number;
+  tier: 'dom' | 'vision' | 'both';
+}
+
+export interface Frame {
+  iteration: number;
+  timestamp: number;
+  html: string;
+  echartsOption: object;
+  eval: PanelEval;
+  screenshotPath: string;
+}
+
+export interface AgentStatus {
+  agentId: string;
+  vizType: string;
+  status: 'waiting' | 'building' | 'evaluating' | 'fixing' | 'converged' | 'failed';
+  iteration: number;
+  maxIterations: number;
+  currentPqi?: number;
+  bestPqi?: number;
+  currentFix?: string;
+}
+
+export interface ControlRoomState {
+  query: string;
+  company: string;
+  stage: 'idle' | 'parsing' | 'probing' | 'ranking' | 'assigning' | 'building' | 'composing' | 'answering' | 'done';
+  agents: AgentStatus[];
+  frames: Record<string, Frame[]>;
+  synthesis?: string;
+  wallClockMs?: number;
+}
+
+export type EmitFn = (event: { type: string; [key: string]: unknown }) => void;
