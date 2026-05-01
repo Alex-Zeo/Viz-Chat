@@ -1,4 +1,10 @@
 import { describe, it, expect, beforeAll } from 'vitest';
+import {
+  getCompanies,
+  getCompanyBySlug,
+  getDataProfile,
+  getDataSlice,
+} from '../server/db.js';
 import Database from 'better-sqlite3';
 import { existsSync } from 'fs';
 import { join, dirname } from 'path';
@@ -151,5 +157,74 @@ describe('demo.db — schema and seed data', () => {
     for (const row of rows) {
       expect(typeof row.status).toBe('string');
     }
+  });
+});
+
+describe('DB Access Layer', () => {
+  it('getCompanies() returns all 4 companies', () => {
+    const companies = getCompanies();
+    expect(companies).toHaveLength(4);
+    const slugs = companies.map((c) => c.slug);
+    for (const s of EXPECTED_SLUGS) {
+      expect(slugs, `slug ${s} should exist`).toContain(s);
+    }
+  });
+
+  it('getCompanyBySlug() returns correct company', () => {
+    const company = getCompanyBySlug('meridian-capital');
+    expect(company).toBeDefined();
+    expect(company!.name).toBe('Meridian Capital');
+    expect(company!.id).toBe(1);
+  });
+
+  it('getCompanyBySlug() returns undefined for unknown slug', () => {
+    const company = getCompanyBySlug('nonexistent');
+    expect(company).toBeUndefined();
+  });
+
+  it('getDataProfile() returns valid profile for company 1', () => {
+    const profile = getDataProfile(1);
+    expect(Array.isArray(profile.tables)).toBe(true);
+    expect(profile.tables.length).toBeGreaterThan(0);
+    expect(profile.rows).toBeGreaterThan(0);
+    expect(profile.timeRange).toBeDefined();
+    expect(typeof profile.timeRange!.start).toBe('string');
+    expect(typeof profile.timeRange!.end).toBe('string');
+    expect(Array.isArray(profile.segments)).toBe(true);
+    expect(profile.segments!.length).toBeGreaterThan(0);
+    // Columns should be namespaced as "table.column"
+    const colKeys = Object.keys(profile.columns);
+    expect(colKeys.length).toBeGreaterThan(0);
+    expect(colKeys.every((k) => k.includes('.'))).toBe(true);
+  });
+
+  it('getDataSlice() returns time_series rows for company 1', () => {
+    const rows = getDataSlice(1, 'time_series');
+    expect(Array.isArray(rows)).toBe(true);
+    expect(rows.length).toBeGreaterThan(0);
+    const first = rows[0] as Record<string, unknown>;
+    expect('company_id' in first).toBe(true);
+    expect('metric' in first).toBe(true);
+    expect('period' in first).toBe(true);
+    expect('value' in first).toBe(true);
+  });
+
+  it('getDataSlice() with metric filter returns only matching rows', () => {
+    // Get a known metric from company 1
+    const allRows = getDataSlice(1, 'time_series');
+    expect(allRows.length).toBeGreaterThan(0);
+    const targetMetric = (allRows[0] as Record<string, unknown>)['metric'] as string;
+
+    const filtered = getDataSlice(1, 'time_series', { metric: targetMetric });
+    expect(filtered.length).toBeGreaterThan(0);
+    for (const row of filtered) {
+      expect((row as Record<string, unknown>)['metric']).toBe(targetMetric);
+    }
+  });
+
+  it('getDataSlice() rejects invalid table names', () => {
+    expect(() => getDataSlice(1, 'DROP TABLE companies')).toThrow();
+    expect(() => getDataSlice(1, 'sqlite_master')).toThrow();
+    expect(() => getDataSlice(1, '; SELECT 1 --')).toThrow();
   });
 });
