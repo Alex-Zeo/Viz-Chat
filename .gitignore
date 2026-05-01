@@ -5,3 +5,4 @@ data/demo.db-shm
 data/demo.db-wal
 *.png
 screenshots/
+.chrome-profile/
