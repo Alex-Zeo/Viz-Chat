@@ -4,10 +4,12 @@ export class FrameStore {
   private frames: Map<string, Frame[]> = new Map();
 
   push(agentId: string, frame: Frame): void {
-    // Add frame to agent's array
-    // Frame is treated as immutable — never modify after push
     const agentFrames = this.frames.get(agentId) || [];
-    agentFrames.push({ ...frame }); // shallow copy for immutability
+    agentFrames.push({
+      ...frame,
+      echartsOption: JSON.parse(JSON.stringify(frame.echartsOption)),
+      eval: { ...frame.eval, pillars: { ...frame.eval.pillars }, fixes: [...frame.eval.fixes] },
+    });
     this.frames.set(agentId, agentFrames);
   }
 

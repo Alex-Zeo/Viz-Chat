@@ -98,7 +98,7 @@ export async function captureFrame(
     iteration,
     timestamp: Date.now(),
     html,
-    echartsOption,
+    echartsOption: JSON.parse(JSON.stringify(echartsOption)),
     eval: eval_,
     screenshotPath,
   };

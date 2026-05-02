@@ -36,13 +36,13 @@ function trimChartText(opt: any): any {
     const t = Array.isArray(o.title) ? o.title.map((t: any) => ({ ...t })) : { ...o.title };
     if (Array.isArray(t)) {
       t.forEach((item: any) => {
-        if (item.text && item.text.length > 60) item.text = item.text.slice(0, 57) + '…';
+        if (item.text && item.text.length > 90) item.text = item.text.slice(0, 87) + '…';
         if (item.subtext) item.subtext = '';
         item.textStyle = { ...item.textStyle, fontSize: 13 };
       });
       o.title = t;
     } else {
-      if (t.text && t.text.length > 60) t.text = t.text.slice(0, 57) + '…';
+      if (t.text && t.text.length > 90) t.text = t.text.slice(0, 87) + '…';
       if (t.subtext) t.subtext = '';
       t.textStyle = { ...t.textStyle, fontSize: 13 };
       o.title = t;

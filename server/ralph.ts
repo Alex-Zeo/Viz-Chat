@@ -1,4 +1,5 @@
 import { v4 as uuid } from 'uuid';
+import { createHash } from 'crypto';
 import type { AgentSpec, Frame, PanelEval, EmitFn, AgentStatus } from './types.js';
 import {
   connectAgent,
@@ -16,6 +17,11 @@ const MAX_ITERATIONS = 10;
 const CONVERGENCE_PQI = 0.72;
 const MIN_PILLAR = 0.50;
 const REGRESSION_THRESHOLD = 0.05;
+const MAX_STAGNATION = 2;
+
+function configHash(config: object): string {
+  return createHash('md5').update(JSON.stringify(config)).digest('hex').slice(0, 12);
+}
 
 export type AgentStateUpdater = (agentId: string, update: Partial<AgentStatus>) => void;
 export type FramePusher = (agentId: string, frame: Frame) => void;
@@ -31,6 +37,8 @@ export async function runRalphLoop(
   const { agentId, vizType, query } = spec;
   let converged = false;
   let currentConfig: object | null = null;
+  const seenHashes = new Set<string>();
+  let stagnationCount = 0;
 
   const conn = await connectAgent(agentId);
 
@@ -46,6 +54,33 @@ export async function runRalphLoop(
         iteration,
         maxIterations: MAX_ITERATIONS,
       });
+
+      // Stagnation detection: if config hash repeats, force divergent regeneration
+      const hash = configHash(currentConfig!);
+      if (seenHashes.has(hash)) {
+        stagnationCount++;
+        emitMessage(emit, `${agentId} iter ${iteration}: stagnation detected (hash ${hash} seen before, count=${stagnationCount}). Forcing redesign.`);
+        if (stagnationCount >= MAX_STAGNATION) {
+          emitMessage(emit, `${agentId}: max stagnation reached. Stopping early.`);
+          emit({ type: 'STEP_FINISHED', stepName: `${agentId}-iter-${iteration}` });
+          break;
+        }
+        const diversityStrategies = [
+          ['Restructure the data grouping: if you used categories on X-axis, put them on Y instead.', 'Use a completely different color scheme from the Okabe-Ito palette.', 'If you had multiple series, consolidate to one; if one series, split into multiple.'],
+          ['Reverse the axis orientation (horizontal↔vertical).', 'Add visual emphasis: markLine, markPoint, or visualMap that was not present before.', 'Change the title to focus on a different insight from the same data.'],
+          ['Aggregate the data differently: if you showed per-item, show by group; if by group, show top-N ranking.', 'Use stacked layout if not already; if stacked, use side-by-side.', 'Pick a different subset of the data to highlight.'],
+        ];
+        const strategy = diversityStrategies[stagnationCount % diversityStrategies.length];
+        currentConfig = await generateConfig(
+          spec,
+          [
+            `STAGNATION: your output was byte-identical to iteration ${iteration - stagnationCount}. You MUST diverge.`,
+            ...strategy,
+          ],
+          undefined,
+        );
+      }
+      seenHashes.add(configHash(currentConfig!));
 
       await renderEChartsConfig(conn, currentConfig!);
 

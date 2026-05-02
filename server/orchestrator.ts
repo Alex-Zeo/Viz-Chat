@@ -34,6 +34,14 @@ const ENTITY_KEYWORDS = [
 // ── Claude client ───────────────────────────────────────────────────────
 const anthropic = new Anthropic();
 
+// ── Format large numbers for gauge display ─────────────────────────────
+function formatGaugeValue(raw: number): { display: number; max: number } {
+  if (raw >= 1e9) return { display: Math.round(raw / 1e9 * 10) / 10, max: Math.ceil(raw / 1e9 * 1.2 * 10) / 10 };
+  if (raw >= 1e6) return { display: Math.round(raw / 1e6 * 10) / 10, max: Math.ceil(raw / 1e6 * 1.2 * 10) / 10 };
+  if (raw >= 1e3) return { display: Math.round(raw / 1e3 * 10) / 10, max: Math.ceil(raw / 1e3 * 1.2 * 10) / 10 };
+  return { display: Math.round(raw * 100) / 100, max: Math.ceil(raw * 1.2) || 100 };
+}
+
 // ── Build a minimal valid chart from real data (never synthetic) ────────
 function buildFallbackFromData(spec: AgentSpec): object {
   const rows = Array.isArray(spec.dataSlice)
@@ -42,12 +50,20 @@ function buildFallbackFromData(spec: AgentSpec): object {
   const echartsType = spec.vizType.echartsType;
 
   if (echartsType === 'gauge') {
-    const numericVal = rows.length > 0
+    const rawVal = rows.length > 0
       ? Number(rows[0]['value'] ?? rows[0]['amount'] ?? 0)
       : 0;
+    const { display, max } = formatGaugeValue(rawVal);
     return {
       title: { text: spec.vizType.name, textStyle: { color: '#f1f5f9', fontSize: 13 } },
-      series: [{ type: 'gauge', data: [{ value: numericVal }], startAngle: 200, endAngle: -20 }],
+      series: [{
+        type: 'gauge',
+        data: [{ value: display }],
+        max,
+        startAngle: 200,
+        endAngle: -20,
+        detail: { formatter: rawVal >= 1e9 ? `{value}B` : rawVal >= 1e6 ? `{value}M` : rawVal >= 1e3 ? `{value}K` : `{value}` },
+      }],
     };
   }
 
@@ -77,6 +93,59 @@ function buildFallbackFromData(spec: AgentSpec): object {
     yAxis: { type: 'value' },
     series: [{ type: echartsType === 'scatter' ? 'scatter' : echartsType === 'line' ? 'line' : 'bar', data: values }],
   };
+}
+
+// ── Humanize raw DB column names in chart labels ─────────────────────
+function humanizeLabel(raw: string): string {
+  return raw
+    .replace(/_/g, ' ')
+    .replace(/\b(aum|nav|roi|esg|etf|yoy|qoq|pnl|ltv|cac|arpu|mrr|arr|nps|kpi)\b/gi, m => m.toUpperCase())
+    .replace(/\b\w/g, c => c.toUpperCase());
+}
+
+function humanizeConfig(config: any): any {
+  if (!config || typeof config !== 'object') return config;
+
+  // Humanize axis data labels
+  for (const axis of ['xAxis', 'yAxis']) {
+    const ax = config[axis];
+    if (ax && Array.isArray(ax.data)) {
+      ax.data = ax.data.map((d: unknown) => typeof d === 'string' ? humanizeLabel(d) : d);
+    }
+  }
+
+  // Humanize radar indicators
+  if (config.radar?.indicator && Array.isArray(config.radar.indicator)) {
+    config.radar.indicator = config.radar.indicator.map((ind: any) => ({
+      ...ind,
+      name: typeof ind.name === 'string' ? humanizeLabel(ind.name) : ind.name,
+    }));
+  }
+
+  // Humanize series names, legend data, and gauge values
+  if (Array.isArray(config.series)) {
+    for (const s of config.series) {
+      if (s && typeof s.name === 'string') s.name = humanizeLabel(s.name);
+      if (s && s.type === 'gauge' && Array.isArray(s.data)) {
+        for (const d of s.data) {
+          if (d && typeof d.value === 'number' && d.value > 1e4) {
+            const { display, max } = formatGaugeValue(d.value);
+            const raw = d.value;
+            d.value = display;
+            if (!s.max || s.max < max) s.max = max;
+            if (!s.detail?.formatter) {
+              s.detail = { ...s.detail, formatter: raw >= 1e9 ? `{value}B` : raw >= 1e6 ? `{value}M` : `{value}K` };
+            }
+          }
+        }
+      }
+    }
+  }
+  if (config.legend?.data && Array.isArray(config.legend.data)) {
+    config.legend.data = config.legend.data.map((d: unknown) => typeof d === 'string' ? humanizeLabel(d) : d);
+  }
+
+  return config;
 }
 
 // ── Enforce series type matches assigned viz type ──────────────────────
@@ -179,14 +248,14 @@ Goals: ${spec.goals.join('; ')}`;
     try {
       const clean = text.replace(/```(?:json)?\n?/g, '').replace(/\n?```$/g, '').trim();
       const config = JSON.parse(clean);
-      return enforceSeriesType(config, spec.vizType.echartsType);
+      return humanizeConfig(enforceSeriesType(config, spec.vizType.echartsType));
     } catch {
       if (attempt === 0) continue;
     }
   }
 
   // Both attempts failed — fallback to real data, never synthetic
-  return buildFallbackFromData(spec);
+  return humanizeConfig(buildFallbackFromData(spec));
 }
 
 // ── Generate synthesis narrative via Claude ──────────────────────────────
