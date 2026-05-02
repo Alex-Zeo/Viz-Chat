@@ -1,11 +1,12 @@
 import { v4 as uuid } from 'uuid';
 import Anthropic from '@anthropic-ai/sdk';
-import type { ParsedQuery, AgentSpec, EmitFn, VizType, DataProfile } from './types.js';
+import type { ParsedQuery, AgentSpec, EmitFn, VizType, DataProfile, DashboardDqi } from './types.js';
 import { getCompanyBySlug, getDataProfile, getDataSlice } from './db.js';
 import { rankVizTypes } from './ranker.js';
 import { DESIGN_TOKENS_CSS } from './design-tokens.js';
 import { runRalphLoop } from './ralph.js';
 import { FrameStore } from './frame-store.js';
+import { runVerifyStage } from './verify.js';
 
 // ── Intent keywords for local parser ─────────────────────────────────────
 const INTENT_PATTERNS: Record<string, RegExp> = {
@@ -364,6 +365,23 @@ export async function runOrchestrator(
   emitText(emit, `All panels composed. ${results.filter(Boolean).length}/4 agents completed successfully.`);
   emit({ type: 'STEP_FINISHED', stepName: 'compose' });
 
+  // STAGE 6.5: VERIFY — dashboard integration & interaction testing
+  const currentAgents = specs.map((s, i) => ({
+    agentId: s.agentId,
+    vizType: s.vizType.name,
+    status: 'converged' as const,
+    iteration: 0,
+    maxIterations: 10,
+    bestPqi: frameStore.getBestFrame(s.agentId)?.eval.pqi,
+  }));
+
+  let dqi: DashboardDqi | undefined;
+  try {
+    dqi = await runVerifyStage(currentAgents, frameStore, emit);
+  } catch (err) {
+    emitText(emit, `VERIFY stage failed: ${(err as Error).message}. Proceeding to answer.`);
+  }
+
   // STAGE 7: ANSWER — generate synthesis
   emit({ type: 'STEP_STARTED', stepName: 'answer' });
 
@@ -373,14 +391,15 @@ export async function runOrchestrator(
 
   emitText(emit, synthesis);
 
-  emit({
-    type: 'STATE_DELTA',
-    delta: [
-      { op: 'replace' as const, path: '/stage', value: 'done' },
-      { op: 'replace' as const, path: '/wallClockMs', value: wallClockMs },
-      { op: 'add' as const, path: '/synthesis', value: synthesis },
-    ],
-  });
+  const finalDelta: Array<{ op: string; path: string; value: unknown }> = [
+    { op: 'replace', path: '/stage', value: 'done' },
+    { op: 'replace', path: '/wallClockMs', value: wallClockMs },
+    { op: 'add', path: '/synthesis', value: synthesis },
+  ];
+  if (dqi) {
+    finalDelta.push({ op: 'replace', path: '/dqi', value: dqi });
+  }
+  emit({ type: 'STATE_DELTA', delta: finalDelta });
 
   emit({ type: 'STEP_FINISHED', stepName: 'answer' });
 }

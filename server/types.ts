@@ -90,14 +90,44 @@ export interface AgentStatus {
   currentFix?: string;
 }
 
+export interface DqiDimensions {
+  completeness: number;
+  accuracy: number;
+  fidelity: number;
+  consistency: number;
+  interactivity: number;
+  consoleHealth: number;
+  performance: number;
+}
+
+export interface DashboardDqi {
+  score: number;
+  dimensions: DqiDimensions;
+  cycle: number;
+  issues: VerifyIssue[];
+}
+
+export interface VerifyIssue {
+  id: string;
+  severity: 'CRITICAL' | 'HIGH' | 'MEDIUM' | 'LOW';
+  category: 'data' | 'api' | 'coupling' | 'design' | 'console' | 'performance';
+  element: string;
+  symptom: string;
+  hypothesis: string;
+  status: 'OPEN' | 'CLOSED' | 'DEFERRED';
+  fix?: string;
+}
+
 export interface ControlRoomState {
   query: string;
   company: string;
-  stage: 'idle' | 'parsing' | 'probing' | 'ranking' | 'assigning' | 'building' | 'composing' | 'answering' | 'done';
+  stage: 'idle' | 'parsing' | 'probing' | 'ranking' | 'assigning' | 'building' | 'composing' | 'verifying' | 'answering' | 'done';
   agents: AgentStatus[];
   frames: Record<string, Frame[]>;
   synthesis?: string;
   wallClockMs?: number;
+  dqi?: DashboardDqi;
+  verifyIssues?: VerifyIssue[];
 }
 
 export type EmitFn = (event: { type: string; [key: string]: unknown }) => void;
