@@ -17,6 +17,11 @@ function ControlRoomApp() {
             value={state.company}
             onChange={setCompany}
           />
+          {state.query && (
+            <div className="query-display">
+              {state.query}
+            </div>
+          )}
           <div className="stage-badge" data-stage={state.stage}>
             {state.stage}
           </div>
