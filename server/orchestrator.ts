@@ -38,16 +38,44 @@ async function generateEChartsConfig(
   fixes?: string[],
   previousConfig?: object
 ): Promise<object> {
-  const systemPrompt = `You are an expert ECharts configuration generator. Generate a complete, valid ECharts option object as JSON.
+  const systemPrompt = `You are an expert ECharts configuration generator producing publication-quality dashboard panels for a dark-theme control room.
 
-Rules:
-- Use the 'control-room' theme (already registered)
-- Okabe-Ito palette is already set in the theme
-- Include title, tooltip, xAxis/yAxis (where appropriate), and series
-- Make it interactive: tooltips, hover effects, legend toggle
-- Title should describe the data, not the chart type
-- Axes must have name labels with units where appropriate
-- Data must come from the provided data slice`;
+Generate a complete, valid ECharts option object as JSON.
+
+MUST INCLUDE:
+- title.text: Descriptive of the DATA insight, not the chart type (e.g. "Marketing Funnel: 172K Impressions → 489 Closes" not "Sankey Diagram")
+- title.subtext: One-line contextual insight or key takeaway (e.g. "0.28% end-to-end conversion rate")
+- title.textStyle: { color: "#f1f5f9", fontFamily: "'Inter', system-ui, sans-serif", fontSize: 16 }
+- title.subtextStyle: { color: "#94a3b8", fontFamily: "'Inter', system-ui, sans-serif", fontSize: 12 }
+- tooltip: { trigger: "item" or "axis", with formatter for readable values }
+- grid: { left: 60, right: 40, top: 70, bottom: 40, containLabel: true } (for cartesian charts)
+- emphasis: { focus: "adjacency" } for sankey, { focus: "self" } for radar, { itemStyle: { shadowBlur: 10 } } for bar
+- series[].label with fontFamily: "'Inter', system-ui, sans-serif"
+
+COLOR RULES:
+- Okabe-Ito palette: ["#56b4e9", "#e69f00", "#009e73", "#d55e00", "#cc79a7", "#f0e442"]
+- Text: #f1f5f9 (primary), #94a3b8 (muted/labels)
+- Background: use theme default (do NOT set backgroundColor)
+- Borders/gridlines: #334155, dashed for splitLines
+- All axisLabel.color: "#94a3b8"
+
+POLISH:
+- Format large numbers: use K/M suffixes in tooltips and labels
+- axisLabel.formatter for percentage or currency units
+- axisTick.alignWithLabel: true for category axes
+- barWidth: "45%" with borderRadius: [4, 4, 0, 0] for bar charts
+- Sort bar chart data descending for readability
+- symbolSize: 4-5 for scatter/radar
+- lineStyle.width: 2 for line/radar series
+- areaStyle.opacity: 0.12 for filled radar/area
+
+CHART-SPECIFIC:
+- Sankey: nodeAlign: "left", nodeGap: 12, nodeWidth: 20, lineStyle.color: "gradient"
+- Radar: radar.radius: "60%", radar.axisName styling, splitArea with subtle alpha
+- Gauge: startAngle: 200, endAngle: -20, progress.show: true, detail.fontSize: 32, color bands on axisLine
+- Bar: visualMap for color gradient encoding, emphasis with shadow
+
+IMPORTANT: Respond with ONLY valid JSON. No markdown code fences, no explanation.`;
 
   let userPrompt = `Generate an ECharts ${spec.vizType.echartsType} config for: "${spec.query.rawQuery}"
 
@@ -67,7 +95,15 @@ Goals: ${spec.goals.join('; ')}`;
     userPrompt += `\n\nRequired fixes:\n${fixes.map((f, i) => `${i + 1}. ${f}`).join('\n')}`;
   }
 
-  userPrompt += '\n\nRespond with ONLY valid JSON for the ECharts option object. No markdown, no explanation.';
+  userPrompt += `\n\nKey requirements:
+1. Title must describe the DATA INSIGHT, not the chart type
+2. Include a subtext with the key takeaway number
+3. All text must use Inter font family
+4. All labels must use muted color (#94a3b8)
+5. Include emphasis interaction config
+6. Format numbers with appropriate units
+
+Respond with ONLY valid JSON for the ECharts option object.`;
 
   const response = await anthropic.messages.create({
     model: 'claude-sonnet-4-20250514',

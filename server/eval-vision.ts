@@ -63,17 +63,17 @@ The user asked: "${query}"
 
 Score this visualization on 6 pillars (0.0 to 1.0 each):
 
-Q — Question Relevance (weight 0.25): Does this viz help answer the user's query? Is the right data shown? Would someone understand the answer by looking at it?
+Q — Question Relevance (weight 0.25): Does this viz help answer the user's query? Is the right data shown? Does the title describe the insight, not the chart type? Does the subtitle provide a key takeaway number? Would someone understand the answer by looking at it?
 
-D — Data Density (weight 0.20): Data-ink ratio. No chart junk. Information per pixel. Is screen space used efficiently? Are labels and legends earning their space?
+D — Data Density (weight 0.20): Data-ink ratio. No chart junk. Information per pixel. Is screen space used efficiently? Are labels and legends earning their space? Is data sorted for readability (descending for bars)?
 
-F — Fidelity (weight 0.20): Axes labeled with units? Title present and descriptive? Legend clear? Annotations where needed? Numbers formatted correctly?
+F — Fidelity (weight 0.20): Axes labeled with units? Title present and descriptive? Legend clear? Numbers formatted with K/M suffixes? Grid margins prevent clipping? axisTick.alignWithLabel for categories?
 
-I — Interactivity (weight 0.15): Are tooltips visible or implied? Does the chart appear to support hover states? Is there evidence of brush/zoom or legend toggle capability?
+I — Interactivity (weight 0.15): Tooltip with formatter? emphasis.focus configured? Visual feedback on hover (shadow, highlight)? Legend toggleable?
 
-A — Accessibility (weight 0.10): Colorblind-safe palette? Redundant encoding (shape+color)? Text readable (font size >= 12px)? Sufficient contrast?
+A — Accessibility (weight 0.10): Okabe-Ito colorblind-safe palette? Inter font family? Font size >= 12px? Sufficient contrast against #0f172a? Muted labels use #94a3b8?
 
-P — Polish (weight 0.10): Proper margins? Good alignment? Dark theme consistent? No clipping or overflow? Professional appearance?
+P — Polish (weight 0.10): Grid margins (left:60, top:70)? No clipping? Series styling polished (borderRadius on bars, symbolSize on scatter, lineStyle.width:2)? visualMap or gradient encoding? Subtitle with contextual insight?
 
 Publication-ready scores 0.9+. Most charts score 0.4-0.6. Do not be generous.
 

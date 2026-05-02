@@ -75,9 +75,9 @@ export function runDomEval(
     });
   }
 
-  // 5. tooltip-configured: tooltip: { present
+  // 5. tooltip-configured: tooltip config present (handles both raw JS and JSON.stringify'd)
   {
-    const pass = /tooltip\s*:\s*\{/.test(html);
+    const pass = /["']?tooltip["']?\s*:\s*\{/.test(html) || /"tooltip"\s*:\s*\{/.test(html);
     checks.push({
       name: 'tooltip-configured',
       pass,
@@ -113,25 +113,32 @@ export function runDomEval(
     });
   }
 
-  // 8. data-points-sufficient: at least 3 data points in any data: [...] array
+  // 8. data-points-sufficient: at least 3 data points in data/links/value arrays
   {
-    const dataArrayRe = /data\s*:\s*\[([^\]]+)\]/g;
     let maxPoints = 0;
-    let m: RegExpExecArray | null;
-    while ((m = dataArrayRe.exec(html)) !== null) {
-      const items = m[1]
-        .split(',')
-        .map((s) => s.trim())
-        .filter((s) => s.length > 0);
-      if (items.length > maxPoints) maxPoints = items.length;
+    const patterns = [/data\s*:\s*\[/g, /"data"\s*:\s*\[/g, /"links"\s*:\s*\[/g, /"value"\s*:\s*\[/g];
+    for (const re of patterns) {
+      let match: RegExpExecArray | null;
+      while ((match = re.exec(html)) !== null) {
+        let depth = 0;
+        let commas = 0;
+        for (let j = match.index + match[0].length - 1; j < html.length && j < match.index + 5000; j++) {
+          if (html[j] === '[') depth++;
+          else if (html[j] === ']') { depth--; if (depth === 0) break; }
+          else if (html[j] === ',' && depth === 1) commas++;
+        }
+        if (commas + 1 > maxPoints) maxPoints = commas + 1;
+      }
     }
-    const pass = maxPoints >= 3;
+    const isGauge = vizType === 'gauge' || /type["']?\s*:\s*["']gauge/.test(html);
+    const minRequired = isGauge ? 1 : 3;
+    const pass = maxPoints >= minRequired;
     checks.push({
       name: 'data-points-sufficient',
       pass,
       detail: pass
-        ? `Max data array length: ${maxPoints}`
-        : `Largest data array has ${maxPoints} point(s); need at least 3`,
+        ? `Max data array length: ${maxPoints}${isGauge ? ' (gauge exemption)' : ''}`
+        : `Largest data array has ${maxPoints} point(s); need at least ${minRequired}`,
     });
   }
 
