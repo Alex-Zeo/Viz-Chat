@@ -23,7 +23,7 @@ app.post('/api/agent', agentHandler);
 // ── CopilotKit runtime endpoint ─────────────────────────────────────────
 // CopilotRuntime wraps our AG-UI agent (via HttpAgent) so the frontend
 // CopilotKit provider can hit a single /copilotkit endpoint.
-const PORT = parseInt(process.env.PORT ?? '3001', 10);
+const PORT = parseInt(process.env.PORT ?? '3002', 10);
 
 const agentUrl = `http://localhost:${PORT}/api/agent`;
 
