@@ -198,27 +198,109 @@ html, body, #root {
   background: #0d1117;
 }
 
-/* Panel status overlay */
-.panel-overlay {
-  position: absolute;
-  top: 8px;
-  right: 8px;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  background: rgba(15, 23, 42, 0.85);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  padding: 4px 8px;
-  font-size: 11px;
-  color: var(--muted);
-  backdrop-filter: blur(4px);
-  pointer-events: none;
+/* Chart area fills remaining space above control bar */
+.panel-chart-area {
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
 }
 
-.panel-overlay.building { color: var(--blue); border-color: var(--blue); }
-.panel-overlay.complete { color: var(--green); border-color: var(--green); }
-.panel-overlay.failed   { color: var(--red); border-color: var(--red); }
+/* ── Panel Control Bar (bottom) ───────────────────────────────── */
+.panel-control-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-shrink: 0;
+  padding: 4px 8px;
+  border-top: 1px solid var(--border);
+  background: rgba(15, 23, 42, 0.6);
+  gap: 8px;
+  min-height: 30px;
+}
+
+/* Iteration tabs row */
+.panel-iter-tabs {
+  display: flex;
+  gap: 2px;
+  overflow-x: auto;
+  flex-shrink: 1;
+  min-width: 0;
+}
+
+.iter-tab {
+  appearance: none;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--muted);
+  font-size: 10px;
+  font-family: 'JetBrains Mono', 'Fira Code', monospace;
+  width: 22px;
+  height: 20px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  padding: 0;
+  flex-shrink: 0;
+  transition: all 0.15s ease;
+}
+
+.iter-tab:hover {
+  border-color: var(--blue);
+  color: var(--text);
+}
+
+.iter-tab.active {
+  background: var(--blue);
+  border-color: var(--blue);
+  color: #0f172a;
+  font-weight: 700;
+}
+
+.iter-tab.best:not(.active)::after {
+  content: '';
+  position: absolute;
+  bottom: 1px;
+  width: 4px;
+  height: 2px;
+  background: var(--green);
+  border-radius: 1px;
+}
+
+.iter-tab.best {
+  position: relative;
+}
+
+/* Panel status (right side of control bar) */
+.panel-status {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11px;
+  color: var(--muted);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.panel-status.building { color: var(--blue); }
+.panel-status.complete { color: var(--green); }
+.panel-status.failed   { color: var(--red); }
+
+.status-label-text {
+  max-width: 100px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.status-pqi {
+  font-family: 'JetBrains Mono', 'Fira Code', monospace;
+  font-weight: 600;
+}
+
+.status-x {
+  color: var(--red);
+}
 
 .iteration-dot {
   width: 6px;
@@ -226,6 +308,7 @@ html, body, #root {
   border-radius: 50%;
   background: currentColor;
   animation: blink 1s ease-in-out infinite;
+  flex-shrink: 0;
 }
 
 @keyframes blink {
