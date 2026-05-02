@@ -310,20 +310,53 @@ html, body, #root {
 }
 
 /* ── CopilotKit sidebar override ────────────────────────────────── */
-.copilotKitSidebar {
-  position: static !important;
-  height: 100% !important;
+.sidebar-area .copilotKitSidebarContentWrapper {
   width: 100% !important;
+  height: 100% !important;
+}
+
+.sidebar-area .copilotKitSidebar {
+  position: static !important;
+  width: 100% !important;
+  height: 100% !important;
   border: none !important;
   border-radius: 0 !important;
   box-shadow: none !important;
+  transform: none !important;
 }
 
-.copilotKitSidebarContentWrapper {
+.sidebar-area .copilotKitWindow {
+  position: relative !important;
+  width: 100% !important;
   height: 100% !important;
+  display: flex !important;
+  flex-direction: column !important;
 }
 
-.sidebar-area .copilotKitSidebar,
-.sidebar-area [class*="copilotKit"] {
-  height: 100%;
+.sidebar-area .copilotKitHeader {
+  width: 100% !important;
+  flex-shrink: 0 !important;
+}
+
+.sidebar-area .copilotKitChatBody {
+  width: 100% !important;
+  flex: 1 !important;
+  display: flex !important;
+  flex-direction: column !important;
+  min-height: 0 !important;
+}
+
+.sidebar-area .copilotKitMessages {
+  width: 100% !important;
+  flex: 1 !important;
+  min-height: 0 !important;
+}
+
+.sidebar-area .copilotKitInputContainer {
+  width: 100% !important;
+  flex-shrink: 0 !important;
+}
+
+.sidebar-area .copilotKitInput {
+  width: 100% !important;
 }
