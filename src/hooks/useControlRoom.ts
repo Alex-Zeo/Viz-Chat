@@ -36,7 +36,7 @@ export function useControlRoom() {
   );
 
   return {
-    state: state ?? INITIAL_STATE,
+    state: { ...INITIAL_STATE, ...(state ?? {}) },
     setCompany,
     getAgentFrames,
   };

@@ -25,10 +25,17 @@ app.post('/api/agent', agentHandler);
 // CopilotKit provider can hit a single /copilotkit endpoint.
 const PORT = parseInt(process.env.PORT ?? '3001', 10);
 
+const agentUrl = `http://localhost:${PORT}/api/agent`;
+
 const runtime = new CopilotRuntime({
   agents: {
+    default: new HttpAgent({
+      url: agentUrl,
+      agentId: 'control_room',
+      description: 'Self-assembling control room agent that generates data visualizations',
+    }),
     control_room: new HttpAgent({
-      url: `http://localhost:${PORT}/api/agent`,
+      url: agentUrl,
       agentId: 'control_room',
       description: 'Self-assembling control room agent that generates data visualizations',
     }),
@@ -40,9 +47,7 @@ const copilotHandler = copilotRuntimeNodeExpressEndpoint({
   endpoint: '/copilotkit',
 });
 
-app.use('/copilotkit', (req, res) => {
-  copilotHandler(req, res);
-});
+app.use(copilotHandler);
 
 // ── Start ────────────────────────────────────────────────────────────────
 app.listen(PORT, () => {

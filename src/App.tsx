@@ -26,6 +26,7 @@ function ControlRoomApp() {
 
       <div className="sidebar-area">
         <CopilotSidebar
+          agentId="control_room"
           defaultOpen={true}
           clickOutsideToClose={false}
           hitEscapeToClose={false}
