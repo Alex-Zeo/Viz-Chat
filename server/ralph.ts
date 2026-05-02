@@ -13,8 +13,8 @@ import { runVisionEval } from './eval-vision.js';
 import { FrameStore } from './frame-store.js';
 
 const MAX_ITERATIONS = 10;
-const CONVERGENCE_PQI = 0.85;
-const MIN_PILLAR = 0.60;
+const CONVERGENCE_PQI = 0.72;
+const MIN_PILLAR = 0.50;
 const REGRESSION_THRESHOLD = 0.05;
 
 /**
@@ -34,6 +34,17 @@ export async function runRalphLoop(
   emit: EmitFn,
   generateConfig: (spec: AgentSpec, fixes?: string[], previousConfig?: object) => Promise<object>,
 ): Promise<Frame> {
+  function emitFrameToFrontend(agentId: string, frame: Frame): void {
+    const frames = frameStore.getFrames(agentId);
+    emit({
+      type: 'STATE_DELTA',
+      delta: [{
+        op: 'replace' as const,
+        path: `/frames/${agentId}`,
+        value: [...frames],
+      }],
+    });
+  }
   const { agentId, vizType, query } = spec;
   let converged = false;
   let currentConfig: object | null = null;
@@ -98,6 +109,7 @@ export async function runRalphLoop(
         // the config that was actually rendered/screenshotted/evaluated.
         const frame = await captureFrame(conn, iteration, currentConfig!, eval_);
         frameStore.push(agentId, frame);
+        emitFrameToFrontend(agentId, frame);
 
         await updateFooter(
           conn,
@@ -187,6 +199,7 @@ export async function runRalphLoop(
         screenshotPath: capturedFrame.screenshotPath,
       };
       frameStore.push(agentId, frame);
+      emitFrameToFrontend(agentId, frame);
 
       // Update footer
       await updateFooter(

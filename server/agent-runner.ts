@@ -55,17 +55,31 @@ export async function renderEChartsConfig(
     const echarts = (window as unknown as Record<string, unknown>)['echarts'] as {
       getInstanceByDom: (el: Element | null) => {
         setOption: (opt: object, opts: object) => void;
+        dispose: () => void;
       } | null;
+      init: (el: Element | null, theme?: string) => {
+        setOption: (opt: object, opts: object) => void;
+      };
     };
-    const instance = echarts.getInstanceByDom(document.getElementById('chart'));
-    if (!instance) {
-      throw new Error('ECharts instance not found on #chart');
+
+    const chartEl = document.getElementById('chart');
+    let instance = echarts.getInstanceByDom(chartEl);
+
+    if (instance) {
+      try {
+        instance.setOption(option, { notMerge: true });
+        return;
+      } catch {
+        instance.dispose();
+        instance = null;
+      }
     }
-    instance.setOption(option, { notMerge: true });
+
+    const fresh = echarts.init(chartEl, 'dark');
+    fresh.setOption(option, { notMerge: true });
   }, echartsOption);
 
-  // Give ECharts time to finish rendering/animations before capture
-  await new Promise<void>((resolve) => setTimeout(resolve, 100));
+  await new Promise<void>((resolve) => setTimeout(resolve, 150));
 }
 
 export async function captureFrame(

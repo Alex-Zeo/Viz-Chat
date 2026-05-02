@@ -107,7 +107,7 @@ Goals: ${spec.goals.join('; ')}`;
 Respond with ONLY valid JSON for the ECharts option object.`;
 
   const response = await anthropic.messages.create({
-    model: 'claude-sonnet-4-20250514',
+    model: 'claude-sonnet-4-6',
     max_tokens: 4096,
     system: systemPrompt,
     messages: [{ role: 'user', content: userPrompt }],
@@ -144,7 +144,7 @@ async function generateSynthesis(
   }).join('\n');
 
   const response = await anthropic.messages.create({
-    model: 'claude-sonnet-4-20250514',
+    model: 'claude-sonnet-4-6',
     max_tokens: 512,
     messages: [{
       role: 'user',
@@ -244,6 +244,43 @@ function selectTableForViz(viz: VizType, profile: DataProfile): string {
   return profile.tables[0] ?? 'time_series';
 }
 
+// ── Geo data transformer for choropleth/map viz types ────────────────
+function transformGeoForMap(
+  rows: Array<Record<string, unknown>>
+): Record<string, unknown> {
+  const regions: Record<string, Record<string, number>> = {};
+  const metrics = new Set<string>();
+  let latestPeriod = '';
+
+  for (const row of rows) {
+    const region = row['region'] as string;
+    const metric = row['metric'] as string;
+    const value = row['value'] as number;
+    const period = row['period'] as string;
+
+    if (!regions[region]) regions[region] = {};
+    metrics.add(metric);
+
+    if (period > latestPeriod) latestPeriod = period;
+    if (period === latestPeriod || !regions[region][metric]) {
+      regions[region][metric] = value;
+    }
+  }
+
+  const primaryMetric = metrics.values().next().value as string;
+
+  return {
+    _format: 'geo_aggregated',
+    regions: Object.entries(regions).map(([name, vals]) => ({
+      name,
+      value: vals[primaryMetric] ?? 0,
+      metrics: vals,
+    })),
+    availableMetrics: [...metrics],
+    period: latestPeriod,
+  } as unknown as Record<string, unknown>;
+}
+
 // ── Main orchestrator pipeline ───────────────────────────────────────────
 export async function runOrchestrator(
   query: string,
@@ -286,18 +323,24 @@ export async function runOrchestrator(
 
   // STAGE 4: ASSIGN
   emit({ type: 'STEP_STARTED', stepName: 'assign' });
-  const specs: AgentSpec[] = ranked.map((r, i) => ({
-    agentId: `agent-${i}`,
-    vizType: r.vizType,
-    dataSlice: getDataSlice(
-      company.id,
-      selectTableForViz(r.vizType, profile),
-    ) as unknown as Record<string, unknown>,
-    goals: [`Answer: ${query}`, `Visualize using ${r.vizType.name}`],
-    designTokens: DESIGN_TOKENS_CSS,
-    query: parsed,
-    companySlug,
-  }));
+  const specs: AgentSpec[] = ranked.map((r, i) => {
+    const table = selectTableForViz(r.vizType, profile);
+    let dataSlice = getDataSlice(company.id, table) as unknown as Record<string, unknown>;
+
+    if (table === 'geo_metrics' && (r.vizType.id === 'choropleth' || r.vizType.id === 'bubble-map')) {
+      dataSlice = transformGeoForMap(dataSlice as unknown as Array<Record<string, unknown>>);
+    }
+
+    return {
+      agentId: `agent-${i}`,
+      vizType: r.vizType,
+      dataSlice,
+      goals: [`Answer: ${query}`, `Visualize using ${r.vizType.name}`],
+      designTokens: DESIGN_TOKENS_CSS,
+      query: parsed,
+      companySlug,
+    };
+  });
 
   // Emit state delta with agent assignments
   emit({

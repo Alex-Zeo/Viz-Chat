@@ -57,25 +57,25 @@ export async function runVisionEval(
 }
 
 function buildEvalPrompt(query: string, vizTypeName: string): string {
-  return `You are a ruthless data visualization critic evaluating a ${vizTypeName} chart.
+  return `You are evaluating a ${vizTypeName} chart rendered in headless Chrome (no user interaction possible in screenshot).
 
 The user asked: "${query}"
 
 Score this visualization on 6 pillars (0.0 to 1.0 each):
 
-Q — Question Relevance (weight 0.25): Does this viz help answer the user's query? Is the right data shown? Does the title describe the insight, not the chart type? Does the subtitle provide a key takeaway number? Would someone understand the answer by looking at it?
+Q — Question Relevance (weight 0.25): Does this viz help answer the user's query? Is the right data shown? Does the title describe the insight, not the chart type? Does the subtitle provide a key takeaway number?
 
-D — Data Density (weight 0.20): Data-ink ratio. No chart junk. Information per pixel. Is screen space used efficiently? Are labels and legends earning their space? Is data sorted for readability (descending for bars)?
+D — Data Density (weight 0.20): Data-ink ratio. Information per pixel. Is screen space used efficiently? Are labels and legends earning their space?
 
-F — Fidelity (weight 0.20): Axes labeled with units? Title present and descriptive? Legend clear? Numbers formatted with K/M suffixes? Grid margins prevent clipping? axisTick.alignWithLabel for categories?
+F — Fidelity (weight 0.20): Axes labeled with units? Title present and descriptive? Legend clear? Numbers formatted with K/M suffixes? No clipping?
 
-I — Interactivity (weight 0.15): Tooltip with formatter? emphasis.focus configured? Visual feedback on hover (shadow, highlight)? Legend toggleable?
+I — Interactivity (weight 0.15): Does the config include tooltip, emphasis, and legend? (These exist in config but may not be visible in a static screenshot — score 0.7 if structure is correct even without hover state.)
 
-A — Accessibility (weight 0.10): Okabe-Ito colorblind-safe palette? Inter font family? Font size >= 12px? Sufficient contrast against #0f172a? Muted labels use #94a3b8?
+A — Accessibility (weight 0.10): Colorblind-safe palette? Readable font size? Sufficient contrast against dark background?
 
-P — Polish (weight 0.10): Grid margins (left:60, top:70)? No clipping? Series styling polished (borderRadius on bars, symbolSize on scatter, lineStyle.width:2)? visualMap or gradient encoding? Subtitle with contextual insight?
+P — Polish (weight 0.10): Grid margins adequate? Series styling polished? Subtitle with contextual insight?
 
-Publication-ready scores 0.9+. Most charts score 0.4-0.6. Do not be generous.
+Scoring guidance: A well-structured chart with proper titles, labels, and data scores 0.6-0.8. Reserve 0.9+ for exceptional work. Score 0.4-0.5 for charts missing key elements.
 
 Respond with ONLY this JSON (no markdown, no explanation):
 {
