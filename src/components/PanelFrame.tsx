@@ -94,10 +94,12 @@ export default function PanelFrame({ agent, frames }: Props) {
           <div className="panel-chart-area">
             {displayFrame?.echartsOption ? (
               <ReactECharts
+                key={displayIdx}
                 option={{
                   backgroundColor: 'transparent',
                   ...trimChartText(stripFunctionStrings(displayFrame.echartsOption)),
                 }}
+                notMerge={true}
                 style={{ height: '100%', width: '100%' }}
                 opts={{ renderer: 'canvas' }}
                 theme="dark"
@@ -134,8 +136,8 @@ export default function PanelFrame({ agent, frames }: Props) {
               <span className="status-pqi">
                 {isBuilding
                   ? `iter ${agent?.iteration}/${agent?.maxIterations}`
-                  : agent?.status === 'converged'
-                  ? `PQI ${(agent?.bestPqi ?? 0).toFixed(2)}`
+                  : displayFrame
+                  ? `PQI ${displayFrame.eval.pqi.toFixed(2)}`
                   : 'failed'}
               </span>
             </div>
