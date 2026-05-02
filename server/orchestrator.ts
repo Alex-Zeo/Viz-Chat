@@ -34,6 +34,81 @@ const ENTITY_KEYWORDS = [
 // ── Claude client ───────────────────────────────────────────────────────
 const anthropic = new Anthropic();
 
+// ── Build a minimal valid chart from real data (never synthetic) ────────
+function buildFallbackFromData(spec: AgentSpec): object {
+  const rows = Array.isArray(spec.dataSlice)
+    ? spec.dataSlice as Record<string, unknown>[]
+    : [];
+  const echartsType = spec.vizType.echartsType;
+
+  if (echartsType === 'gauge') {
+    const numericVal = rows.length > 0
+      ? Number(rows[0]['value'] ?? rows[0]['amount'] ?? 0)
+      : 0;
+    return {
+      title: { text: spec.vizType.name, textStyle: { color: '#f1f5f9', fontSize: 13 } },
+      series: [{ type: 'gauge', data: [{ value: numericVal }], startAngle: 200, endAngle: -20 }],
+    };
+  }
+
+  if (echartsType === 'radar') {
+    const metrics = [...new Set(rows.map(r => String(r['metric'] ?? r['category'] ?? '')))].slice(0, 8);
+    const values = metrics.map(m => {
+      const row = rows.find(r => String(r['metric'] ?? r['category'] ?? '') === m);
+      return Number(row?.['value'] ?? row?.['amount'] ?? 0);
+    });
+    return {
+      title: { text: spec.vizType.name, textStyle: { color: '#f1f5f9', fontSize: 13 } },
+      radar: { indicator: metrics.map(m => ({ name: m })) },
+      series: [{ type: 'radar', data: [{ value: values, name: spec.query.rawQuery }] }],
+    };
+  }
+
+  // Default: bar/line from real data
+  const labelKey = Object.keys(rows[0] ?? {}).find(k => !['company_id', 'id', 'value', 'amount'].includes(k)) ?? 'category';
+  const valueKey = Object.keys(rows[0] ?? {}).find(k => ['value', 'amount'].includes(k)) ?? 'value';
+  const labels = rows.slice(0, 20).map(r => String(r[labelKey] ?? ''));
+  const values = rows.slice(0, 20).map(r => Number(r[valueKey] ?? 0));
+
+  return {
+    title: { text: `${spec.vizType.name} — ${spec.query.rawQuery}`, textStyle: { color: '#f1f5f9', fontSize: 13 } },
+    tooltip: { trigger: 'axis' },
+    xAxis: { type: 'category', data: labels },
+    yAxis: { type: 'value' },
+    series: [{ type: echartsType === 'scatter' ? 'scatter' : echartsType === 'line' ? 'line' : 'bar', data: values }],
+  };
+}
+
+// ── Enforce series type matches assigned viz type ──────────────────────
+function enforceSeriesType(config: any, expectedType: string): any {
+  if (!config || typeof config !== 'object') return config;
+  if (Array.isArray(config.series)) {
+    for (const s of config.series) {
+      if (s && typeof s === 'object' && s.type && s.type !== expectedType) {
+        // Allow compatible types (e.g. bar agent can use 'line' for trend overlay)
+        const compatible: Record<string, string[]> = {
+          bar: ['bar', 'line'],
+          line: ['line', 'bar'],
+          scatter: ['scatter', 'effectScatter'],
+          radar: ['radar'],
+          gauge: ['gauge'],
+          pie: ['pie'],
+          sankey: ['sankey'],
+          funnel: ['funnel'],
+          heatmap: ['heatmap'],
+          treemap: ['treemap'],
+          sunburst: ['sunburst'],
+        };
+        const allowed = compatible[expectedType] ?? [expectedType];
+        if (!allowed.includes(s.type)) {
+          s.type = expectedType;
+        }
+      }
+    }
+  }
+  return config;
+}
+
 // ── Generate ECharts config via Claude ──────────────────────────────────
 async function generateEChartsConfig(
   spec: AgentSpec,
@@ -44,92 +119,74 @@ async function generateEChartsConfig(
 
 Generate a complete, valid ECharts option object as JSON.
 
+CRITICAL DATA RULES:
+- You MUST use the ACTUAL DATA provided in the data slice below. NEVER invent, fabricate, or use placeholder data.
+- NEVER use synthetic values like [10, 20, 30] or categories like ["A", "B", "C"]. Every data point must come from the provided data slice.
+- The chart type MUST be "${spec.vizType.echartsType}". Do NOT change the series type to a different chart type.
+- If the data slice doesn't perfectly fit the chart type, reshape the data — do NOT switch chart types.
+
 MUST INCLUDE:
 - title.text: Descriptive of the DATA insight, not the chart type (e.g. "Marketing Funnel: 172K Impressions → 489 Closes" not "Sankey Diagram")
-- title.subtext: One-line contextual insight or key takeaway (e.g. "0.28% end-to-end conversion rate")
-- title.textStyle: { color: "#f1f5f9", fontFamily: "'Inter', system-ui, sans-serif", fontSize: 16 }
-- title.subtextStyle: { color: "#94a3b8", fontFamily: "'Inter', system-ui, sans-serif", fontSize: 12 }
+- title.textStyle: { color: "#f1f5f9", fontFamily: "'Inter', system-ui, sans-serif", fontSize: 13 }
 - tooltip: { trigger: "item" or "axis", with formatter for readable values }
-- grid: { left: 60, right: 40, top: 70, bottom: 40, containLabel: true } (for cartesian charts)
-- emphasis: { focus: "adjacency" } for sankey, { focus: "self" } for radar, { itemStyle: { shadowBlur: 10 } } for bar
-- series[].label with fontFamily: "'Inter', system-ui, sans-serif"
+- grid: { left: 60, right: 40, top: 50, bottom: 40, containLabel: true } (for cartesian charts)
+- series[].type MUST be "${spec.vizType.echartsType}"
 
 COLOR RULES:
 - Okabe-Ito palette: ["#56b4e9", "#e69f00", "#009e73", "#d55e00", "#cc79a7", "#f0e442"]
 - Text: #f1f5f9 (primary), #94a3b8 (muted/labels)
-- Background: use theme default (do NOT set backgroundColor)
-- Borders/gridlines: #334155, dashed for splitLines
 - All axisLabel.color: "#94a3b8"
 
 POLISH:
 - Format large numbers: use K/M suffixes in tooltips and labels
-- axisLabel.formatter for percentage or currency units
 - axisTick.alignWithLabel: true for category axes
 - barWidth: "45%" with borderRadius: [4, 4, 0, 0] for bar charts
-- Sort bar chart data descending for readability
-- symbolSize: 4-5 for scatter/radar
-- lineStyle.width: 2 for line/radar series
-- areaStyle.opacity: 0.12 for filled radar/area
-
-CHART-SPECIFIC:
-- Sankey: nodeAlign: "left", nodeGap: 12, nodeWidth: 20, lineStyle.color: "gradient"
-- Radar: radar.radius: "60%", radar.axisName styling, splitArea with subtle alpha
-- Gauge: startAngle: 200, endAngle: -20, progress.show: true, detail.fontSize: 32, color bands on axisLine
-- Bar: visualMap for color gradient encoding, emphasis with shadow
+- lineStyle.width: 2 for line series
+- Keep title SHORT (under 60 chars). No subtext — space is limited.
 
 IMPORTANT: Respond with ONLY valid JSON. No markdown code fences, no explanation.`;
 
   let userPrompt = `Generate an ECharts ${spec.vizType.echartsType} config for: "${spec.query.rawQuery}"
 
 Viz type: ${spec.vizType.name} (${spec.vizType.whenToUse})
-ECharts type: ${spec.vizType.echartsType}
+ECharts series type (MANDATORY): ${spec.vizType.echartsType}
 
-Data slice (JSON):
+Data slice — USE THIS DATA, do NOT invent values:
 ${JSON.stringify(spec.dataSlice, null, 2).slice(0, 4000)}
 
 Goals: ${spec.goals.join('; ')}`;
 
   if (previousConfig) {
-    userPrompt += `\n\nPrevious config (needs improvement):\n${JSON.stringify(previousConfig, null, 2).slice(0, 2000)}`;
+    userPrompt += `\n\nPrevious config (needs improvement — keep the same chart type "${spec.vizType.echartsType}"):\n${JSON.stringify(previousConfig, null, 2).slice(0, 2000)}`;
   }
 
   if (fixes && fixes.length > 0) {
-    userPrompt += `\n\nRequired fixes:\n${fixes.map((f, i) => `${i + 1}. ${f}`).join('\n')}`;
+    userPrompt += `\n\nRequired fixes (keep chart type as ${spec.vizType.echartsType}):\n${fixes.map((f, i) => `${i + 1}. ${f}`).join('\n')}`;
   }
 
-  userPrompt += `\n\nKey requirements:
-1. Title must describe the DATA INSIGHT, not the chart type
-2. Include a subtext with the key takeaway number
-3. All text must use Inter font family
-4. All labels must use muted color (#94a3b8)
-5. Include emphasis interaction config
-6. Format numbers with appropriate units
+  userPrompt += `\n\nReminder: series[].type MUST be "${spec.vizType.echartsType}". Use ONLY the data provided above. Respond with ONLY valid JSON.`;
 
-Respond with ONLY valid JSON for the ECharts option object.`;
+  // Retry once on parse failure
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const response = await anthropic.messages.create({
+      model: 'claude-sonnet-4-6',
+      max_tokens: 4096,
+      system: systemPrompt,
+      messages: [{ role: 'user', content: userPrompt }],
+    });
 
-  const response = await anthropic.messages.create({
-    model: 'claude-sonnet-4-6',
-    max_tokens: 4096,
-    system: systemPrompt,
-    messages: [{ role: 'user', content: userPrompt }],
-  });
-
-  // Parse response
-  const text = response.content[0].type === 'text' ? response.content[0].text : '';
-  try {
-    // Strip potential markdown code fences
-    const clean = text.replace(/```(?:json)?\n?/g, '').replace(/\n?```$/g, '').trim();
-    return JSON.parse(clean);
-  } catch {
-    // Return a safe fallback config
-    return {
-      title: { text: spec.vizType.name },
-      tooltip: { trigger: 'axis' },
-      xAxis: { type: 'category', data: ['A', 'B', 'C'] },
-      yAxis: { type: 'value' },
-      series: [{ type: spec.vizType.echartsType, data: [10, 20, 30] }],
-    };
+    const text = response.content[0].type === 'text' ? response.content[0].text : '';
+    try {
+      const clean = text.replace(/```(?:json)?\n?/g, '').replace(/\n?```$/g, '').trim();
+      const config = JSON.parse(clean);
+      return enforceSeriesType(config, spec.vizType.echartsType);
+    } catch {
+      if (attempt === 0) continue;
+    }
   }
+
+  // Both attempts failed — fallback to real data, never synthetic
+  return buildFallbackFromData(spec);
 }
 
 // ── Generate synthesis narrative via Claude ──────────────────────────────
