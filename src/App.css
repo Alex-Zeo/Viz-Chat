@@ -355,8 +355,42 @@ html, body, #root {
 .sidebar-area .copilotKitInputContainer {
   width: 100% !important;
   flex-shrink: 0 !important;
+  padding: 12px !important;
+  border-top: 1px solid var(--border) !important;
+  background: var(--surface) !important;
 }
 
 .sidebar-area .copilotKitInput {
   width: 100% !important;
+}
+
+.sidebar-area .copilotKitInput textarea {
+  min-height: 44px !important;
+  font-size: 14px !important;
+  padding: 10px 12px !important;
+  border-radius: var(--radius) !important;
+  border: 1px solid var(--border) !important;
+  background: var(--bg) !important;
+  color: var(--text) !important;
+  font-family: var(--font) !important;
+}
+
+.sidebar-area .copilotKitInput textarea::placeholder {
+  color: var(--muted) !important;
+}
+
+.sidebar-area .copilotKitWindow {
+  background: var(--bg) !important;
+  color: var(--text) !important;
+}
+
+.sidebar-area .copilotKitHeader {
+  background: var(--surface) !important;
+  border-bottom: 1px solid var(--border) !important;
+  color: var(--text) !important;
+}
+
+.sidebar-area .copilotKitMessages {
+  background: var(--bg) !important;
+  color: var(--text) !important;
 }
