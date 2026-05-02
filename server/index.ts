@@ -7,6 +7,7 @@ import {
 } from '@copilotkit/runtime';
 import { getCompanies } from './db.js';
 import { agentHandler } from './agent.js';
+import { subscribeState, getCurrentState } from './state-bus.js';
 
 const app = express();
 app.use(cors());
@@ -19,6 +20,26 @@ app.get('/api/companies', (_req, res) => {
 
 // ── AG-UI agent endpoint (direct) ────────────────────────────────────────
 app.post('/api/agent', agentHandler);
+
+// ── SSE state stream (bypasses CopilotKit for real-time panel updates) ──
+app.get('/api/state-stream', (req, res) => {
+  res.writeHead(200, {
+    'Content-Type': 'text/event-stream',
+    'Cache-Control': 'no-cache',
+    Connection: 'keep-alive',
+  });
+
+  const current = getCurrentState();
+  if (current) {
+    res.write(`data: ${JSON.stringify(current)}\n\n`);
+  }
+
+  const unsub = subscribeState((state) => {
+    res.write(`data: ${JSON.stringify(state)}\n\n`);
+  });
+
+  req.on('close', unsub);
+});
 
 // ── CopilotKit runtime endpoint ─────────────────────────────────────────
 // CopilotRuntime wraps our AG-UI agent (via HttpAgent) so the frontend

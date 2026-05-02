@@ -1,5 +1,4 @@
-import { useCallback } from 'react';
-import { useCoAgent } from '@copilotkit/react-core';
+import { useCallback, useEffect, useState } from 'react';
 import type { ControlRoomState } from '../../server/types';
 
 const INITIAL_STATE: ControlRoomState = {
@@ -13,31 +12,21 @@ const INITIAL_STATE: ControlRoomState = {
 };
 
 export function useControlRoom() {
-  const { state, setState } = useCoAgent<ControlRoomState>({
-    name: 'control_room',
-    initialState: INITIAL_STATE,
-  });
+  const [state, setState] = useState<ControlRoomState>(INITIAL_STATE);
 
-  const setCompany = useCallback(
-    (slug: string) => {
-      setState((prev) => ({
-        ...(prev ?? INITIAL_STATE),
-        company: slug,
-      }));
-    },
-    [setState]
-  );
+  useEffect(() => {
+    const es = new EventSource('/api/state-stream');
+    es.onmessage = (evt) => {
+      try {
+        setState(JSON.parse(evt.data));
+      } catch {}
+    };
+    return () => es.close();
+  }, []);
 
-  const getAgentFrames = useCallback(
-    (agentId: string) => {
-      return state?.frames?.[agentId] ?? [];
-    },
-    [state]
-  );
+  const setCompany = useCallback((slug: string) => {
+    setState((prev) => ({ ...prev, company: slug }));
+  }, []);
 
-  return {
-    state: { ...INITIAL_STATE, ...(state ?? {}) },
-    setCompany,
-    getAgentFrames,
-  };
+  return { state, setCompany };
 }

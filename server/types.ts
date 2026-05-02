@@ -118,12 +118,18 @@ export interface VerifyIssue {
   fix?: string;
 }
 
+export interface WireFrame {
+  iteration: number;
+  echartsOption: object;
+  eval: PanelEval;
+}
+
 export interface ControlRoomState {
   query: string;
   company: string;
   stage: 'idle' | 'parsing' | 'probing' | 'ranking' | 'assigning' | 'building' | 'composing' | 'verifying' | 'answering' | 'done';
   agents: AgentStatus[];
-  frames: Record<string, Frame[]>;
+  frames: Record<string, WireFrame[]>;
   synthesis?: string;
   wallClockMs?: number;
   dqi?: DashboardDqi;

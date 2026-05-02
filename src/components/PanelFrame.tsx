@@ -1,20 +1,29 @@
-import { useMemo, useEffect } from 'react';
-import { SurfaceModel, ComponentModel } from '@a2ui/web_core/v0_9';
-import { A2uiSurface } from '@a2ui/react/v0_9';
-import { controlRoomCatalog } from '../a2ui/echarts-catalog';
-import type { AgentStatus, Frame } from '../../server/types';
+import ReactECharts from 'echarts-for-react';
+import type { AgentStatus, WireFrame } from '../../server/types';
 
 interface Props {
   agent: AgentStatus | null;
-  frames: Frame[];
+  frames: WireFrame[];
 }
 
-function getBestFrame(frames: Frame[]): Frame | null {
+function getBestFrame(frames: WireFrame[]): WireFrame | null {
   if (frames.length === 0) return null;
   return frames.reduce((best, f) => (f.eval.pqi > best.eval.pqi ? f : best));
 }
 
-const COMPONENT_ID = 'chart';
+function stripFunctionStrings(obj: any): any {
+  if (typeof obj === 'string' && /^\s*function\s*\(/.test(obj)) return undefined;
+  if (Array.isArray(obj)) return obj.map(stripFunctionStrings);
+  if (obj && typeof obj === 'object') {
+    const out: any = {};
+    for (const [k, v] of Object.entries(obj)) {
+      const cleaned = stripFunctionStrings(v);
+      if (cleaned !== undefined) out[k] = cleaned;
+    }
+    return out;
+  }
+  return obj;
+}
 
 export default function PanelFrame({ agent, frames }: Props) {
   const isComplete =
@@ -28,39 +37,6 @@ export default function PanelFrame({ agent, frames }: Props) {
   const latestFrame = frames.at(-1) ?? null;
   const bestFrame = getBestFrame(frames);
   const displayFrame = isComplete ? bestFrame : latestFrame;
-
-  const surface = useMemo(() => {
-    const s = new SurfaceModel(
-      `panel-${agent?.agentId ?? 'empty'}`,
-      controlRoomCatalog,
-    );
-    if (displayFrame?.echartsOption) {
-      s.componentsModel.addComponent(
-        new ComponentModel(COMPONENT_ID, 'EChartsPanel', {
-          option: displayFrame.echartsOption,
-        }),
-      );
-    }
-    return s;
-  }, [agent?.agentId]);
-
-  useEffect(() => {
-    if (!displayFrame?.echartsOption) return;
-    const existing = surface.componentsModel.get(COMPONENT_ID);
-    if (existing) {
-      existing.properties = { option: displayFrame.echartsOption };
-    } else {
-      surface.componentsModel.addComponent(
-        new ComponentModel(COMPONENT_ID, 'EChartsPanel', {
-          option: displayFrame.echartsOption,
-        }),
-      );
-    }
-  }, [displayFrame, surface]);
-
-  useEffect(() => {
-    return () => surface.dispose();
-  }, [surface]);
 
   const overlayClass = isComplete
     ? agent?.status === 'failed'
@@ -86,7 +62,15 @@ export default function PanelFrame({ agent, frames }: Props) {
       ) : (
         <>
           {displayFrame?.echartsOption ? (
-            <A2uiSurface surface={surface} />
+            <ReactECharts
+              option={{
+                backgroundColor: 'transparent',
+                ...stripFunctionStrings(displayFrame.echartsOption),
+              }}
+              style={{ height: '100%', width: '100%' }}
+              opts={{ renderer: 'canvas' }}
+              theme="dark"
+            />
           ) : (
             <div className="panel-empty-content">
               <div className="shimmer" />

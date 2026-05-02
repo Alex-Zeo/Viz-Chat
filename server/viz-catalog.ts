@@ -527,9 +527,9 @@ export const VIZ_CATALOG: VizType[] = [
   // ─── geo (4) ──────────────────────────────────────────────────────────────
   {
     id: 'choropleth',
-    name: 'Choropleth Map',
-    category: 'geo',
-    echartsType: 'map',
+    name: 'Regional Comparison',
+    category: 'geographic',
+    echartsType: 'bar',
     whenToUse:
       'Use to show how a single metric varies across geographic regions by encoding values as color, ideal for regional comparisons.',
     whenToAvoid:

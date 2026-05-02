@@ -1,12 +1,13 @@
 import { v4 as uuid } from 'uuid';
 import Anthropic from '@anthropic-ai/sdk';
-import type { ParsedQuery, AgentSpec, EmitFn, VizType, DataProfile, DashboardDqi } from './types.js';
+import type { ParsedQuery, AgentSpec, EmitFn, VizType, DataProfile, DashboardDqi, ControlRoomState, WireFrame, AgentStatus } from './types.js';
 import { getCompanyBySlug, getDataProfile, getDataSlice } from './db.js';
 import { rankVizTypes } from './ranker.js';
 import { DESIGN_TOKENS_CSS } from './design-tokens.js';
 import { runRalphLoop } from './ralph.js';
 import { FrameStore } from './frame-store.js';
 import { runVerifyStage } from './verify.js';
+import { publishState } from './state-bus.js';
 
 // ── Intent keywords for local parser ─────────────────────────────────────
 const INTENT_PATTERNS: Record<string, RegExp> = {
@@ -291,6 +292,26 @@ export async function runOrchestrator(
 ): Promise<void> {
   const startTime = Date.now();
 
+  // Shared mutable state — emitted as STATE_SNAPSHOT on every change
+  const state: ControlRoomState = {
+    query,
+    company: companySlug,
+    stage: 'parsing',
+    agents: [],
+    frames: {},
+  };
+
+  function emitSnapshot(): void {
+    emit({ type: 'STATE_SNAPSHOT', snapshot: { ...state } });
+    publishState({ ...state });
+  }
+
+  function toWireFrame(f: { iteration: number; echartsOption: object; eval: import('./types.js').PanelEval }): WireFrame {
+    return { iteration: f.iteration, echartsOption: f.echartsOption, eval: f.eval };
+  }
+
+  emitSnapshot();
+
   // STAGE 1: PARSE
   emit({ type: 'STEP_STARTED', stepName: 'parse' });
   const parsed = parseQueryLocal(query);
@@ -301,6 +322,8 @@ export async function runOrchestrator(
   emit({ type: 'STEP_FINISHED', stepName: 'parse' });
 
   // STAGE 2: PROBE
+  state.stage = 'probing';
+  emitSnapshot();
   emit({ type: 'STEP_STARTED', stepName: 'probe' });
   const company = getCompanyBySlug(companySlug);
   if (!company) throw new Error(`Unknown company: ${companySlug}`);
@@ -313,6 +336,8 @@ export async function runOrchestrator(
   emit({ type: 'STEP_FINISHED', stepName: 'probe' });
 
   // STAGE 3: RANK
+  state.stage = 'ranking';
+  emitSnapshot();
   emit({ type: 'STEP_STARTED', stepName: 'rank' });
   const ranked = rankVizTypes(parsed, profile, undefined, 4);
   emitText(
@@ -322,6 +347,7 @@ export async function runOrchestrator(
   emit({ type: 'STEP_FINISHED', stepName: 'rank' });
 
   // STAGE 4: ASSIGN
+  state.stage = 'assigning';
   emit({ type: 'STEP_STARTED', stepName: 'assign' });
   const specs: AgentSpec[] = ranked.map((r, i) => {
     const table = selectTableForViz(r.vizType, profile);
@@ -342,23 +368,15 @@ export async function runOrchestrator(
     };
   });
 
-  // Emit state delta with agent assignments
-  emit({
-    type: 'STATE_DELTA',
-    delta: [
-      {
-        op: 'replace' as const,
-        path: '/agents',
-        value: specs.map((s) => ({
-          agentId: s.agentId,
-          vizType: s.vizType.name,
-          status: 'waiting',
-          iteration: 0,
-          maxIterations: 10,
-        })),
-      },
-    ],
-  });
+  state.agents = specs.map((s) => ({
+    agentId: s.agentId,
+    vizType: s.vizType.name,
+    status: 'waiting' as const,
+    iteration: 0,
+    maxIterations: 10,
+  }));
+  for (const s of specs) state.frames[s.agentId] = [];
+  emitSnapshot();
 
   emitText(
     emit,
@@ -367,16 +385,31 @@ export async function runOrchestrator(
   emit({ type: 'STEP_FINISHED', stepName: 'assign' });
 
   // STAGE 5: BUILD — spawn 4 CDP agents in parallel
+  state.stage = 'building';
+  emitSnapshot();
   emit({ type: 'STEP_STARTED', stepName: 'build' });
 
   const frameStore = new FrameStore();
 
+  // Callback for ralph loop to update shared state
+  function updateAgentState(agentId: string, update: Partial<AgentStatus>): void {
+    const idx = state.agents.findIndex(a => a.agentId === agentId);
+    if (idx >= 0) {
+      state.agents[idx] = { ...state.agents[idx], ...update };
+    }
+  }
+
+  function pushFrame(agentId: string, frame: { iteration: number; echartsOption: object; eval: import('./types.js').PanelEval }): void {
+    if (!state.frames[agentId]) state.frames[agentId] = [];
+    state.frames[agentId].push(toWireFrame(frame));
+    emitSnapshot();
+  }
+
   emitText(emit, `Spawning 4 agents to build visualizations...`);
 
-  // Run all 4 ralph loops in parallel
   const results = await Promise.all(
     specs.map(spec =>
-      runRalphLoop(spec, frameStore, emit, (s, fixes, prev) => generateEChartsConfig(s, fixes, prev))
+      runRalphLoop(spec, frameStore, emit, (s, fixes, prev) => generateEChartsConfig(s, fixes, prev), updateAgentState, pushFrame)
         .catch(err => {
           emitText(emit, `${spec.agentId} failed: ${(err as Error).message}`);
           return null;
@@ -386,64 +419,43 @@ export async function runOrchestrator(
 
   emit({ type: 'STEP_FINISHED', stepName: 'build' });
 
-  // STAGE 6: COMPOSE — assemble panels into compositor
-  emit({ type: 'STEP_STARTED', stepName: 'compose' });
-
-  // Emit frame data to frontend via STATE_DELTA events
+  // STAGE 6: COMPOSE
+  state.stage = 'composing';
   for (const spec of specs) {
     const frames = frameStore.getFrames(spec.agentId);
-    const bestFrame = frameStore.getBestFrame(spec.agentId);
-    if (bestFrame) {
-      emit({
-        type: 'STATE_DELTA',
-        delta: [{
-          op: 'add' as const,
-          path: `/frames/${spec.agentId}`,
-          value: frames,
-        }],
-      });
-    }
+    state.frames[spec.agentId] = frames.map(toWireFrame);
   }
-
+  emitSnapshot();
+  emit({ type: 'STEP_STARTED', stepName: 'compose' });
   emitText(emit, `All panels composed. ${results.filter(Boolean).length}/4 agents completed successfully.`);
   emit({ type: 'STEP_FINISHED', stepName: 'compose' });
 
-  // STAGE 6.5: VERIFY — dashboard integration & interaction testing
-  const currentAgents = specs.map((s, i) => ({
-    agentId: s.agentId,
-    vizType: s.vizType.name,
-    status: 'converged' as const,
-    iteration: 0,
-    maxIterations: 10,
-    bestPqi: frameStore.getBestFrame(s.agentId)?.eval.pqi,
-  }));
+  // STAGE 6.5: VERIFY
+  state.stage = 'verifying';
+  emitSnapshot();
 
   let dqi: DashboardDqi | undefined;
   try {
-    dqi = await runVerifyStage(currentAgents, frameStore, emit);
+    dqi = await runVerifyStage(state.agents, frameStore, emit);
   } catch (err) {
     emitText(emit, `VERIFY stage failed: ${(err as Error).message}. Proceeding to answer.`);
     emit({ type: 'STEP_FINISHED', stepName: 'verify' });
   }
 
-  // STAGE 7: ANSWER — generate synthesis
+  // STAGE 7: ANSWER
+  state.stage = 'answering';
+  emitSnapshot();
   emit({ type: 'STEP_STARTED', stepName: 'answer' });
 
   const synthesis = await generateSynthesis(query, company.name, specs, frameStore);
 
-  const wallClockMs = Date.now() - startTime;
+  state.stage = 'done';
+  state.wallClockMs = Date.now() - startTime;
+  state.synthesis = synthesis;
+  if (dqi) state.dqi = dqi;
 
   emitText(emit, synthesis);
-
-  const finalDelta: Array<{ op: string; path: string; value: unknown }> = [
-    { op: 'replace', path: '/stage', value: 'done' },
-    { op: 'replace', path: '/wallClockMs', value: wallClockMs },
-    { op: 'add', path: '/synthesis', value: synthesis },
-  ];
-  if (dqi) {
-    finalDelta.push({ op: 'replace', path: '/dqi', value: dqi });
-  }
-  emit({ type: 'STATE_DELTA', delta: finalDelta });
+  emitSnapshot();
 
   emit({ type: 'STEP_FINISHED', stepName: 'answer' });
 }
