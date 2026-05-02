@@ -309,72 +309,84 @@ html, body, #root {
   color: var(--text);
 }
 
-/* ── CopilotKit sidebar override ────────────────────────────────── */
-
-/* 1. Containment: every layer fills parent, nothing escapes */
-.sidebar-area .copilotKitSidebarContentWrapper {
-  position: static !important;
-  width: 100% !important;
-  height: 100% !important;
-  border: none !important;
-  border-radius: 0 !important;
-  box-shadow: none !important;
-  transform: none !important;
-  overflow: hidden !important;
+/* ── Global: kill CopilotKit web inspector & toast portals ──────── */
+/* CopilotKit injects <cpk-web-inspector> (a Web Component with
+   shadow DOM) that renders a floating debug button + "v1.50 is now
+   live!" announcement at z-index 4500. It covers interactive
+   elements and violates viewport containment. Hide the host. */
+cpk-web-inspector {
+  display: none !important;
 }
 
-.sidebar-area .copilotKitSidebar {
-  position: static !important;
-  width: 100% !important;
-  height: 100% !important;
-  border: none !important;
-  border-radius: 0 !important;
-  box-shadow: none !important;
-  transform: none !important;
-  display: flex !important;
-  flex-direction: column !important;
-  overflow: hidden !important;
+/* ── CopilotKit sidebar: dynamic containment ───────────────────── */
+/*
+ * RULE: every element inside sidebar-area MUST be contained.
+ * Nothing escapes the viewport. All sizing is relative (flex/%).
+ * No fixed pixel heights on containers. overflow:hidden on every
+ * wrapper as a safety net. Messages area scrolls; everything else
+ * is flex: 0 0 auto (natural size) or flex: 1 (fill remaining).
+ */
+
+/* Kill the "CopilotKit v1.50 is now live" notification banner */
+.sidebar-area .copilotKitSidebar > div:not(.copilotKitWindow) {
+  display: none !important;
 }
 
+/* Wrapper chain: static, fill parent, clip overflow */
+.sidebar-area .copilotKitSidebarContentWrapper,
+.sidebar-area .copilotKitSidebar,
 .sidebar-area .copilotKitWindow {
-  position: relative !important;
+  position: static !important;
   width: 100% !important;
-  flex: 1 1 0% !important;
-  height: auto !important;
-  max-height: none !important;
-  min-height: 0 !important;
+  height: 100% !important;
+  max-height: 100% !important;
+  border: none !important;
+  border-radius: 0 !important;
+  box-shadow: none !important;
+  transform: none !important;
   display: flex !important;
   flex-direction: column !important;
   overflow: hidden !important;
 }
 
-/* 2. Flex layout: header + messages + input share the height */
+/* Header: fixed size, never shrinks or grows */
 .sidebar-area .copilotKitHeader {
   width: 100% !important;
   flex: 0 0 auto !important;
+  background: var(--surface) !important;
+  border-bottom: 1px solid var(--border) !important;
 }
 
+/* Chat body: fills remaining space between header and input */
 .sidebar-area .copilotKitChatBody {
   width: 100% !important;
   flex: 1 1 0% !important;
+  min-height: 0 !important;
   display: flex !important;
   flex-direction: column !important;
-  min-height: 0 !important;
   overflow: hidden !important;
 }
 
+/* Messages: scrollable, takes all space above input */
 .sidebar-area .copilotKitMessages {
   width: 100% !important;
   flex: 1 1 0% !important;
   min-height: 0 !important;
   overflow-y: auto !important;
+  overflow-x: hidden !important;
 }
 
+/* Input container: fixed size at bottom, never clips */
 .sidebar-area .copilotKitInputContainer {
   width: 100% !important;
   flex: 0 0 auto !important;
-  padding: 12px !important;
+  padding: 8px 12px !important;
   border-top: 1px solid var(--border) !important;
+}
+
+/* Hide "Powered by CopilotKit" — reclaims ~24px */
+.sidebar-area .copilotKitInputContainer > *:not(.copilotKitInput) {
+  display: none !important;
 }
 
 .sidebar-area .copilotKitInput {
@@ -385,53 +397,38 @@ html, body, #root {
 }
 
 .sidebar-area .copilotKitInput textarea {
-  min-height: 44px !important;
+  min-height: 40px !important;
   font-size: 14px !important;
-  padding: 10px 12px !important;
-  border-radius: var(--radius) !important;
-  border: 1px solid var(--border) !important;
-  background: var(--bg) !important;
+  padding: 8px 12px !important;
+  border: none !important;
+  background: transparent !important;
   color: var(--text) !important;
   font-family: var(--font) !important;
+  resize: none !important;
 }
 
 .sidebar-area .copilotKitInput textarea::placeholder {
   color: var(--muted) !important;
 }
 
-/* 3. Dark theme: ALL text readable against --bg/#0f172a */
-.sidebar-area .copilotKitWindow {
+/* Dark theme for all CopilotKit elements */
+.sidebar-area .copilotKitWindow,
+.sidebar-area .copilotKitMessages,
+.sidebar-area .copilotKitChatBody {
   background: var(--bg) !important;
-  color: var(--text) !important;
-}
-
-.sidebar-area .copilotKitHeader {
-  background: var(--surface) !important;
-  border-bottom: 1px solid var(--border) !important;
-  color: var(--text) !important;
-}
-
-.sidebar-area .copilotKitHeader * {
-  color: var(--text) !important;
-}
-
-.sidebar-area .copilotKitMessages {
-  background: var(--bg) !important;
-}
-
-.sidebar-area .copilotKitMessages * {
-  color: var(--text) !important;
 }
 
 .sidebar-area .copilotKitInputContainer {
   background: var(--surface) !important;
 }
 
-.sidebar-area .copilotKitInputContainer * {
+.sidebar-area .copilotKitHeader *,
+.sidebar-area .copilotKitMessages *,
+.sidebar-area .copilotKitInputContainer *,
+.sidebar-area .copilotKitWindow * {
   color: var(--text) !important;
 }
 
-/* Buttons inside sidebar: visible on dark */
 .sidebar-area .copilotKitHeader button,
 .sidebar-area .copilotKitMessages button,
 .sidebar-area .copilotKitInputContainer button {
