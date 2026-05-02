@@ -327,7 +327,8 @@ function getAgentIndex(agentId: string): number {
 
 /** Emit a 3-part AG-UI text message (START / CONTENT / END). */
 function emitMessage(emit: EmitFn, text: string): void {
-  emit({ type: 'TEXT_MESSAGE_START', messageId: uuid(), role: 'assistant' });
-  emit({ type: 'TEXT_MESSAGE_CONTENT', delta: text });
-  emit({ type: 'TEXT_MESSAGE_END' });
+  const messageId = uuid();
+  emit({ type: 'TEXT_MESSAGE_START', messageId, role: 'assistant' });
+  emit({ type: 'TEXT_MESSAGE_CONTENT', messageId, delta: text });
+  emit({ type: 'TEXT_MESSAGE_END', messageId });
 }

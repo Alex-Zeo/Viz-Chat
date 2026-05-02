@@ -380,6 +380,7 @@ export async function runOrchestrator(
     dqi = await runVerifyStage(currentAgents, frameStore, emit);
   } catch (err) {
     emitText(emit, `VERIFY stage failed: ${(err as Error).message}. Proceeding to answer.`);
+    emit({ type: 'STEP_FINISHED', stepName: 'verify' });
   }
 
   // STAGE 7: ANSWER — generate synthesis

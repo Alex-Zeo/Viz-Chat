@@ -6,3 +6,4 @@ data/demo.db-wal
 *.png
 screenshots/
 .chrome-profile/
+.env
