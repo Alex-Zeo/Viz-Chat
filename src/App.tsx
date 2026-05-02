@@ -4,10 +4,11 @@ import '@copilotkit/react-ui/styles.css';
 import CompositorGrid from './components/CompositorGrid';
 import StatusBar from './components/StatusBar';
 import CompanySelector from './components/CompanySelector';
+import AgentNarrative from './components/AgentNarrative';
 import { useControlRoom } from './hooks/useControlRoom';
 
 function ControlRoomApp() {
-  const { state, setCompany } = useControlRoom();
+  const { state, setCompany, history } = useControlRoom();
 
   return (
     <div className="app-layout">
@@ -27,6 +28,7 @@ function ControlRoomApp() {
           </div>
         </div>
         <CompositorGrid state={state} />
+        <AgentNarrative state={state} history={history} />
       </div>
 
       <div className="sidebar-area">
