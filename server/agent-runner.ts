@@ -5,6 +5,7 @@ import { fileURLToPath } from 'url';
 import { mkdirSync } from 'fs';
 import { buildAgentHTML } from './design-tokens.js';
 import type { Frame, PanelEval } from './types.js';
+import { injectFormatters } from './format-numbers.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const SCREENSHOTS_DIR = join(__dirname, '..', 'screenshots');
@@ -51,6 +52,8 @@ export async function renderEChartsConfig(
   conn: AgentConnection,
   echartsOption: object,
 ): Promise<void> {
+  const formatted = injectFormatters(JSON.parse(JSON.stringify(echartsOption)));
+
   await conn.page.evaluate((option: object) => {
     const echarts = (window as unknown as Record<string, unknown>)['echarts'] as {
       getInstanceByDom: (el: Element | null) => {
@@ -77,7 +80,7 @@ export async function renderEChartsConfig(
 
     const fresh = echarts.init(chartEl, 'dark');
     fresh.setOption(option, { notMerge: true });
-  }, echartsOption);
+  }, formatted);
 
   await new Promise<void>((resolve) => setTimeout(resolve, 150));
 }
