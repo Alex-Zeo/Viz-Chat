@@ -1,5 +1,6 @@
 import type { VizType, VizScore, ParsedQuery, DataProfile } from './types.js';
 import { VIZ_CATALOG } from './viz-catalog.js';
+import { assignDimensions } from './dimension-partitioner.js';
 
 // ─── Intent → Category affinity matrix ────────────────────────────────────
 // Maps each query intent to the viz categories most likely to answer it well.
@@ -343,5 +344,5 @@ export function rankVizTypes(
     remaining.delete(bestIdx);
   }
 
-  return selected;
+  return assignDimensions(selected, query);
 }

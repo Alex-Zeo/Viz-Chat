@@ -304,4 +304,31 @@ describe('rankVizTypes()', () => {
     );
     expect(hasTrendViz).toBe(true);
   });
+
+  it('each result has a unique dimensionId (hard dimension constraint)', () => {
+    const results = rankVizTypes(trendQuery, timeSeriesData);
+    const dimIds = results.map((r) => r.dimensionId);
+    expect(dimIds.every(id => typeof id === 'string' && id.length > 0)).toBe(true);
+    const unique = new Set(dimIds);
+    expect(unique.size).toBe(results.length);
+  });
+
+  it('each result has a non-empty dimensionGoal string', () => {
+    const results = rankVizTypes(comparisonQuery, categoricalData);
+    expect(results.every(r => typeof r.dimensionGoal === 'string' && r.dimensionGoal.length > 0)).toBe(true);
+  });
+
+  it('dimensionId uniqueness holds across multiple query types', () => {
+    for (const [query, data] of [
+      [trendQuery, timeSeriesData],
+      [comparisonQuery, categoricalData],
+      [geoQuery, timeSeriesData],
+      [emptyQuery, categoricalData],
+    ] as const) {
+      const results = rankVizTypes(query, data);
+      const dimIds = results.map(r => r.dimensionId);
+      const unique = new Set(dimIds);
+      expect(unique.size).toBe(results.length);
+    }
+  });
 });

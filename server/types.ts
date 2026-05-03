@@ -44,6 +44,7 @@ export interface VizScore {
   diversity: number;
   total: number;
   dimensionId?: string;
+  dimensionGoal?: string;
 }
 
 export interface Dimension {
