@@ -43,6 +43,14 @@ export interface VizScore {
   fit: number;
   diversity: number;
   total: number;
+  dimensionId?: string;
+}
+
+export interface Dimension {
+  entity: string;
+  category: string;
+  id: string;
+  goal: string;
 }
 
 export interface AgentSpec {
