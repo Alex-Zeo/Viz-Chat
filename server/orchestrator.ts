@@ -280,7 +280,7 @@ async function generateSynthesis(
 Four visualizations were built:
 ${panelSummaries}
 
-Write a concise 2-3 sentence synthesis answering the user's question based on what these visualizations would reveal. Be specific about insights, not about the charts themselves.`,
+Write a concise 2-3 sentence synthesis answering the user's question based on what these visualizations would reveal. Be specific about insights, not about the charts themselves. Write in plain text — no markdown, no headings, no bold/italic formatting.`,
     }],
   });
 
