@@ -1,6 +1,7 @@
 import { v4 as uuid } from 'uuid';
 import { createHash } from 'crypto';
 import type { AgentSpec, Frame, PanelEval, EmitFn, AgentStatus } from './types.js';
+import type { ToolEmitters } from './agent.js';
 import {
   connectAgent,
   initAgentPage,
@@ -33,6 +34,7 @@ export async function runRalphLoop(
   generateConfig: (spec: AgentSpec, fixes?: string[], previousConfig?: object) => Promise<{ config: object; typeCompliant: boolean }>,
   updateAgentState: AgentStateUpdater,
   pushFrame: FramePusher,
+  toolEmitters?: ToolEmitters,
 ): Promise<Frame> {
   const { agentId, vizType, query } = spec;
   let converged = false;
@@ -42,9 +44,18 @@ export async function runRalphLoop(
   let stagnationCount = 0;
 
   const conn = await connectAgent(agentId);
+  let toolCallStarted = false;
 
   try {
     await initAgentPage(conn, `${vizType.name} — ${query.rawQuery}`);
+
+    if (toolEmitters) {
+      const dimId = spec.goals.find(g => g.startsWith('Dimension:'))?.replace('Dimension: ', '') ?? '';
+      toolEmitters.emitToolStart(agentId, 'build-panel');
+      toolEmitters.emitToolArgs(agentId, { vizType: spec.vizType.name, dimension: dimId });
+      toolCallStarted = true;
+    }
+
     ({ config: currentConfig, typeCompliant: lastTypeCompliant } = await generateConfig(spec));
 
     for (let iteration = 1; iteration <= MAX_ITERATIONS; iteration++) {
@@ -61,9 +72,9 @@ export async function runRalphLoop(
       const hash = configHash(currentConfig!);
       if (seenHashes.has(hash)) {
         stagnationCount++;
-        emitMessage(emit, `${agentId} iter ${iteration}: stagnation detected (hash ${hash} seen before, count=${stagnationCount}). Forcing redesign.`);
+        emitMessage(emit, `${agentId} iter ${iteration}: stagnation detected (hash ${hash} seen before, count=${stagnationCount}). Forcing redesign.`, toolEmitters, agentId);
         if (stagnationCount >= MAX_STAGNATION) {
-          emitMessage(emit, `${agentId}: max stagnation reached. Stopping early.`);
+          emitMessage(emit, `${agentId}: max stagnation reached. Stopping early.`, toolEmitters, agentId);
           emit({ type: 'STEP_FINISHED', stepName: `${agentId}-iter-${iteration}` });
           break;
         }
@@ -115,7 +126,7 @@ export async function runRalphLoop(
           const best = frameStore.getBestFrame(agentId)!;
           currentConfig = best.echartsOption;
           await renderEChartsConfig(conn, currentConfig);
-          emitMessage(emit, `${agentId} regression detected (DOM tier, PQI ${eval_.pqi.toFixed(2)} vs best ${best.eval.pqi.toFixed(2)}). Reverting to iteration ${best.iteration}.`);
+          emitMessage(emit, `${agentId} regression detected (DOM tier, PQI ${eval_.pqi.toFixed(2)} vs best ${best.eval.pqi.toFixed(2)}). Reverting to iteration ${best.iteration}.`, toolEmitters, agentId);
           ({ config: currentConfig, typeCompliant: lastTypeCompliant } = await generateConfig(spec, [...domResult.fixes, 'Try a different approach from previous attempts'], currentConfig));
         } else {
           updateAgentState(agentId, { status: 'fixing' });
@@ -172,6 +183,8 @@ export async function runRalphLoop(
       emitMessage(
         emit,
         `${agentId} iter ${iteration}: PQI=${eval_.pqi.toFixed(2)} [Q=${eval_.pillars.Q.toFixed(1)} D=${eval_.pillars.D.toFixed(1)} F=${eval_.pillars.F.toFixed(1)} I=${eval_.pillars.I.toFixed(1)} A=${eval_.pillars.A.toFixed(1)} P=${eval_.pillars.P.toFixed(1)}]${lastTypeCompliant ? '' : ' ⚠ TYPE MISMATCH'}`,
+        toolEmitters,
+        agentId,
       );
 
       const allPillarsAboveMin = Object.values(eval_.pillars).every((v) => v >= MIN_PILLAR);
@@ -179,7 +192,7 @@ export async function runRalphLoop(
         converged = true;
         await updateFooter(conn, iteration, MAX_ITERATIONS, eval_.pqi, eval_.pillars, 'converged');
         updateAgentState(agentId, { status: 'converged' });
-        emitMessage(emit, `${agentId} CONVERGED at iteration ${iteration} with PQI ${eval_.pqi.toFixed(2)}`);
+        emitMessage(emit, `${agentId} CONVERGED at iteration ${iteration} with PQI ${eval_.pqi.toFixed(2)}`, toolEmitters, agentId);
         emit({ type: 'STEP_FINISHED', stepName: `${agentId}-iter-${iteration}` });
         break;
       }
@@ -188,7 +201,7 @@ export async function runRalphLoop(
         const best = frameStore.getBestFrame(agentId)!;
         currentConfig = best.echartsOption;
         await renderEChartsConfig(conn, currentConfig);
-        emitMessage(emit, `${agentId} regression detected (${eval_.pqi.toFixed(2)} vs best ${best.eval.pqi.toFixed(2)}). Reverting to iteration ${best.iteration}.`);
+        emitMessage(emit, `${agentId} regression detected (${eval_.pqi.toFixed(2)} vs best ${best.eval.pqi.toFixed(2)}). Reverting to iteration ${best.iteration}.`, toolEmitters, agentId);
         ({ config: currentConfig, typeCompliant: lastTypeCompliant } = await generateConfig(spec, [...eval_.fixes, 'Try a different approach from previous attempts'], currentConfig));
       } else {
         ({ config: currentConfig, typeCompliant: lastTypeCompliant } = await generateConfig(spec, eval_.fixes, currentConfig!));
@@ -203,17 +216,33 @@ export async function runRalphLoop(
     if (!converged) {
       await renderEChartsConfig(conn, bestFrame.echartsOption);
       await updateFooter(conn, bestFrame.iteration, MAX_ITERATIONS, bestFrame.eval.pqi, bestFrame.eval.pillars, 'converged');
-      emitMessage(emit, `${agentId} did not converge. Using best frame (iteration ${bestFrame.iteration}, PQI ${bestFrame.eval.pqi.toFixed(2)}).`);
+      emitMessage(emit, `${agentId} did not converge. Using best frame (iteration ${bestFrame.iteration}, PQI ${bestFrame.eval.pqi.toFixed(2)}).`, toolEmitters, agentId);
       updateAgentState(agentId, { status: 'converged' });
+    }
+
+    if (toolEmitters) {
+      const status = converged ? 'converged' : 'best-effort';
+      toolEmitters.emitToolEnd(agentId);
+      toolEmitters.emitToolResult(agentId, uuid(), `${spec.vizType.name} ${status} at PQI ${bestFrame.eval.pqi.toFixed(2)} after ${bestFrame.iteration} iterations`);
+      toolCallStarted = false;
     }
 
     return bestFrame;
   } finally {
+    // Ensure tool call is closed even if an error was thrown mid-loop
+    if (toolCallStarted && toolEmitters) {
+      toolEmitters.emitToolEnd(agentId);
+      toolEmitters.emitToolResult(agentId, uuid(), `${spec.vizType.name} aborted`);
+    }
     await disconnectAgent(conn);
   }
 }
 
-function emitMessage(emit: EmitFn, text: string): void {
+function emitMessage(emit: EmitFn, text: string, toolEmitters?: ToolEmitters, agentId?: string): void {
+  if (toolEmitters && agentId) {
+    toolEmitters.emitToolChunk(agentId, text + '\n');
+    return;
+  }
   const messageId = uuid();
   emit({ type: 'TEXT_MESSAGE_START', messageId, role: 'assistant' });
   emit({ type: 'TEXT_MESSAGE_CONTENT', messageId, delta: text });

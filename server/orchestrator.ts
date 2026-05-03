@@ -5,6 +5,7 @@ import { getCompanyBySlug, getDataProfile, getDataSlice } from './db.js';
 import { rankVizTypes } from './ranker.js';
 import { DESIGN_TOKENS_CSS } from './design-tokens.js';
 import { runRalphLoop } from './ralph.js';
+import { createToolEmitters } from './agent.js';
 import { FrameStore } from './frame-store.js';
 import { runVerifyStage } from './verify.js';
 import { publishState } from './state-bus.js';
@@ -557,9 +558,11 @@ export async function runOrchestrator(
 
   emitText(emit, `Spawning 4 agents to build visualizations...`);
 
+  const toolEmitters = createToolEmitters(emit);
+
   const results = await Promise.all(
     specs.map(spec =>
-      runRalphLoop(spec, frameStore, emit, (s, fixes, prev) => generateEChartsConfig(s, fixes, prev), updateAgentState, pushFrame)
+      runRalphLoop(spec, frameStore, emit, (s, fixes, prev) => generateEChartsConfig(s, fixes, prev), updateAgentState, pushFrame, toolEmitters)
         .catch(err => {
           emitText(emit, `${spec.agentId} failed: ${(err as Error).message}`);
           return null;
