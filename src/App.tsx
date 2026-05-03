@@ -47,6 +47,7 @@ rank visualization types, spin up panel agents, and build an interactive dashboa
 Current company: ${state.company || 'none selected'}.
 Current stage: ${state.stage}.`}
         />
+        </div>
       </div>
 
       <div className="status-bar-area">
