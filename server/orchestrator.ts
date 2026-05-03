@@ -523,7 +523,7 @@ export async function runOrchestrator(
     vizType: s.vizType.name,
     status: 'waiting' as const,
     iteration: 0,
-    maxIterations: 10,
+    maxIterations: 4,
   }));
   for (const s of specs) state.frames[s.agentId] = [];
   emitSnapshot();

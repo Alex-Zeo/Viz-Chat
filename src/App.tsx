@@ -4,7 +4,6 @@ import '@copilotkit/react-ui/styles.css';
 import CompositorGrid from './components/CompositorGrid';
 import StatusBar from './components/StatusBar';
 import CompanySelector from './components/CompanySelector';
-import AgentNarrative from './components/AgentNarrative';
 import { useControlRoom } from './hooks/useControlRoom';
 
 function ControlRoomApp() {
@@ -28,12 +27,6 @@ function ControlRoomApp() {
           </div>
         </div>
         <CompositorGrid state={state} />
-        <AgentNarrative
-          liveState={liveState}
-          runs={runs}
-          activeRunId={activeRunId}
-          onSelectRun={selectRun}
-        />
       </div>
 
       <div className="sidebar-area">
