@@ -4,6 +4,7 @@ import '@copilotkit/react-ui/styles.css';
 import CompositorGrid from './components/CompositorGrid';
 import StatusBar from './components/StatusBar';
 import CompanySelector from './components/CompanySelector';
+import RunHistory from './components/RunHistory';
 import { useControlRoom } from './hooks/useControlRoom';
 
 function ControlRoomApp() {
@@ -30,6 +31,8 @@ function ControlRoomApp() {
       </div>
 
       <div className="sidebar-area">
+        <RunHistory runs={runs} activeRunId={activeRunId} onSelectRun={selectRun} />
+        <div className="copilot-wrap">
         <CopilotSidebar
           defaultOpen={true}
           clickOutsideToClose={false}

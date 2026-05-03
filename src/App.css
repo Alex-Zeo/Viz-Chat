@@ -556,3 +556,220 @@ cpk-web-inspector {
 .sidebar-area .copilotKitMessages button:hover {
   color: var(--text) !important;
 }
+
+/* ── Sidebar layout: history above chat ──────────────────────────── */
+/*
+ * RunHistory sits at the top of .sidebar-area (flex column).
+ * It takes up to 40% of the sidebar but shrinks if content is small.
+ * The copilot-wrap div beneath it takes the remaining space and
+ * passes 100% height down to CopilotKit.
+ */
+.run-history {
+  flex: 0 1 auto;
+  max-height: 40%;
+  display: flex;
+  flex-direction: column;
+  border-bottom: 1px solid var(--border);
+  overflow: hidden;
+}
+
+.run-history__header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px 6px;
+  flex-shrink: 0;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface);
+}
+
+.run-history__title {
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--muted);
+}
+
+.run-history__count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 100px;
+  background: var(--border);
+  color: var(--text);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.run-history__list {
+  flex: 1;
+  overflow-y: auto;
+  overflow-x: hidden;
+}
+
+/* Scrollbar styling for run history */
+.run-history__list::-webkit-scrollbar {
+  width: 4px;
+}
+.run-history__list::-webkit-scrollbar-track {
+  background: transparent;
+}
+.run-history__list::-webkit-scrollbar-thumb {
+  background: var(--border);
+  border-radius: 2px;
+}
+
+/* ── CollapsibleRun ──────────────────────────────────────────────── */
+.collapsible-run {
+  border-bottom: 1px solid var(--border);
+  cursor: pointer;
+  transition: background 0.15s ease;
+  user-select: none;
+}
+
+.collapsible-run:hover:not(.collapsible-run--active) {
+  background: rgba(86, 180, 233, 0.06);
+}
+
+.collapsible-run--active {
+  cursor: default;
+  background: rgba(86, 180, 233, 0.08);
+  border-left: 2px solid var(--blue);
+}
+
+.collapsible-run__header {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 10px;
+  min-width: 0;
+}
+
+.collapsible-run__chevron {
+  font-size: 10px;
+  color: var(--muted);
+  flex-shrink: 0;
+  width: 12px;
+  text-align: center;
+}
+
+.collapsible-run--active .collapsible-run__chevron {
+  color: var(--blue);
+}
+
+.collapsible-run__query {
+  flex: 1;
+  font-size: 12px;
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+
+.collapsible-run__badge {
+  flex-shrink: 0;
+  font-size: 10px;
+  color: var(--muted);
+  background: var(--border);
+  padding: 2px 6px;
+  border-radius: 100px;
+  white-space: nowrap;
+}
+
+.collapsible-run__time {
+  flex-shrink: 0;
+  font-size: 10px;
+  color: var(--muted);
+  font-family: 'JetBrains Mono', 'Fira Code', monospace;
+  white-space: nowrap;
+}
+
+.collapsible-run__body {
+  padding: 4px 10px 10px 28px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.collapsible-run__company {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.collapsible-run__label {
+  font-size: 10px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--muted);
+  flex-shrink: 0;
+}
+
+.collapsible-run__value {
+  font-size: 12px;
+  color: var(--text);
+}
+
+.collapsible-run__agents {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.collapsible-run__agent-chip {
+  font-size: 10px;
+  padding: 2px 7px;
+  border-radius: 100px;
+  border: 1px solid var(--border);
+  color: var(--muted);
+  white-space: nowrap;
+  font-family: 'JetBrains Mono', 'Fira Code', monospace;
+}
+
+.collapsible-run__agent-chip--converged {
+  border-color: var(--green);
+  color: var(--green);
+}
+
+.collapsible-run__agent-chip--failed {
+  border-color: var(--red);
+  color: var(--red);
+}
+
+.collapsible-run__agent-chip--building,
+.collapsible-run__agent-chip--evaluating,
+.collapsible-run__agent-chip--fixing {
+  border-color: var(--blue);
+  color: var(--blue);
+}
+
+.collapsible-run__synthesis {
+  font-size: 12px;
+  color: var(--muted);
+  line-height: 1.5;
+  display: -webkit-box;
+  -webkit-line-clamp: 4;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.collapsible-run__no-synthesis {
+  font-size: 11px;
+  color: var(--muted);
+  font-style: italic;
+}
+
+/* ── Copilot wrapper (fills remaining sidebar height) ────────────── */
+.copilot-wrap {
+  flex: 1 1 0;
+  min-height: 0;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
