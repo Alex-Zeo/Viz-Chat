@@ -512,7 +512,12 @@ export async function runOrchestrator(
       agentId: `agent-${i}`,
       vizType: r.vizType,
       dataSlice,
-      goals: [`Answer: ${query}`, `Visualize using ${r.vizType.name}`],
+      goals: [
+        `Answer: ${query}`,
+        `Visualize using ${r.vizType.name}`,
+        ...(r.dimensionId ? [`Dimension: ${r.dimensionId}`] : []),
+        ...(r.dimensionGoal ? [r.dimensionGoal] : []),
+      ],
       designTokens: DESIGN_TOKENS_CSS,
       query: parsed,
       companySlug,
