@@ -418,6 +418,22 @@ html, body, #root {
 .panel-status.complete { color: var(--green); }
 .panel-status.failed   { color: var(--red); }
 
+.type-mismatch-badge {
+  background: var(--red);
+  color: #fff;
+  font-size: 9px;
+  font-weight: 700;
+  padding: 1px 4px;
+  border-radius: 3px;
+  letter-spacing: 0.5px;
+  animation: pulse-badge 1.5s ease-in-out infinite;
+}
+
+@keyframes pulse-badge {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.6; }
+}
+
 .status-label-text {
   max-width: 100px;
   overflow: hidden;

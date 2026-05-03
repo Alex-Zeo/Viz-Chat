@@ -68,6 +68,7 @@ export interface PanelEval {
   fixes: string[];
   mechanicalScore: number;
   tier: 'dom' | 'vision' | 'both';
+  typeCompliant?: boolean;
 }
 
 export interface Frame {
@@ -88,6 +89,7 @@ export interface AgentStatus {
   currentPqi?: number;
   bestPqi?: number;
   currentFix?: string;
+  typeCompliant?: boolean;
 }
 
 export interface DqiDimensions {

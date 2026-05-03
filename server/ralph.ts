@@ -30,13 +30,14 @@ export async function runRalphLoop(
   spec: AgentSpec,
   frameStore: FrameStore,
   emit: EmitFn,
-  generateConfig: (spec: AgentSpec, fixes?: string[], previousConfig?: object) => Promise<object>,
+  generateConfig: (spec: AgentSpec, fixes?: string[], previousConfig?: object) => Promise<{ config: object; typeCompliant: boolean }>,
   updateAgentState: AgentStateUpdater,
   pushFrame: FramePusher,
 ): Promise<Frame> {
   const { agentId, vizType, query } = spec;
   let converged = false;
   let currentConfig: object | null = null;
+  let lastTypeCompliant = false;
   const seenHashes = new Set<string>();
   let stagnationCount = 0;
 
@@ -44,7 +45,7 @@ export async function runRalphLoop(
 
   try {
     await initAgentPage(conn, `${vizType.name} — ${query.rawQuery}`);
-    currentConfig = await generateConfig(spec);
+    ({ config: currentConfig, typeCompliant: lastTypeCompliant } = await generateConfig(spec));
 
     for (let iteration = 1; iteration <= MAX_ITERATIONS; iteration++) {
       emit({ type: 'STEP_STARTED', stepName: `${agentId}-iter-${iteration}` });
@@ -53,6 +54,7 @@ export async function runRalphLoop(
         status: 'building',
         iteration,
         maxIterations: MAX_ITERATIONS,
+        typeCompliant: lastTypeCompliant,
       });
 
       // Stagnation detection: if config hash repeats, force divergent regeneration
@@ -71,14 +73,14 @@ export async function runRalphLoop(
           ['Aggregate the data differently: if you showed per-item, show by group; if by group, show top-N ranking.', 'Use stacked layout if not already; if stacked, use side-by-side.', 'Pick a different subset of the data to highlight.'],
         ];
         const strategy = diversityStrategies[stagnationCount % diversityStrategies.length];
-        currentConfig = await generateConfig(
+        ({ config: currentConfig, typeCompliant: lastTypeCompliant } = await generateConfig(
           spec,
           [
             `STAGNATION: your output was byte-identical to iteration ${iteration - stagnationCount}. You MUST diverge.`,
             ...strategy,
           ],
           undefined,
-        );
+        ));
       }
       seenHashes.add(configHash(currentConfig!));
 
@@ -89,13 +91,18 @@ export async function runRalphLoop(
 
       let eval_: PanelEval;
 
-      if (domResult.mechanicalScore < 0.6) {
+      const effectiveMechanical = lastTypeCompliant
+        ? domResult.mechanicalScore
+        : Math.min(domResult.mechanicalScore, 0.5);
+
+      if (effectiveMechanical < 0.6) {
         eval_ = {
-          pqi: domResult.mechanicalScore * 0.5,
-          pillars: { Q: 0.3, D: 0.3, F: domResult.mechanicalScore, I: 0.2, A: 0.3, P: 0.2 },
-          fixes: domResult.fixes,
-          mechanicalScore: domResult.mechanicalScore,
+          pqi: effectiveMechanical * 0.5,
+          pillars: { Q: 0.3, D: 0.3, F: effectiveMechanical, I: 0.2, A: 0.3, P: 0.2 },
+          fixes: lastTypeCompliant ? domResult.fixes : [`Series type must be "${vizType.echartsType}" — LLM produced wrong type`, ...domResult.fixes],
+          mechanicalScore: effectiveMechanical,
           tier: 'dom',
+          typeCompliant: lastTypeCompliant,
         };
 
         const frame = await captureFrame(conn, iteration, currentConfig!, eval_);
@@ -109,10 +116,10 @@ export async function runRalphLoop(
           currentConfig = best.echartsOption;
           await renderEChartsConfig(conn, currentConfig);
           emitMessage(emit, `${agentId} regression detected (DOM tier, PQI ${eval_.pqi.toFixed(2)} vs best ${best.eval.pqi.toFixed(2)}). Reverting to iteration ${best.iteration}.`);
-          currentConfig = await generateConfig(spec, [...domResult.fixes, 'Try a different approach from previous attempts'], currentConfig);
+          ({ config: currentConfig, typeCompliant: lastTypeCompliant } = await generateConfig(spec, [...domResult.fixes, 'Try a different approach from previous attempts'], currentConfig));
         } else {
           updateAgentState(agentId, { status: 'fixing' });
-          currentConfig = await generateConfig(spec, domResult.fixes, currentConfig!);
+          ({ config: currentConfig, typeCompliant: lastTypeCompliant } = await generateConfig(spec, domResult.fixes, currentConfig!));
         }
 
         emit({ type: 'STEP_FINISHED', stepName: `${agentId}-iter-${iteration}` });
@@ -134,6 +141,11 @@ export async function runRalphLoop(
       eval_ = await runVisionEval(capturedFrame.screenshotPath, query.rawQuery, vizType.name, domResult.mechanicalScore);
       eval_.tier = 'both';
       eval_.mechanicalScore = domResult.mechanicalScore;
+      eval_.typeCompliant = lastTypeCompliant;
+      if (!lastTypeCompliant) {
+        eval_.fixes = [`Series type must be "${vizType.echartsType}" — LLM produced wrong type`, ...eval_.fixes];
+        eval_.pqi = Math.min(eval_.pqi, 0.45);
+      }
 
       const frame: Frame = {
         iteration,
@@ -159,7 +171,7 @@ export async function runRalphLoop(
 
       emitMessage(
         emit,
-        `${agentId} iter ${iteration}: PQI=${eval_.pqi.toFixed(2)} [Q=${eval_.pillars.Q.toFixed(1)} D=${eval_.pillars.D.toFixed(1)} F=${eval_.pillars.F.toFixed(1)} I=${eval_.pillars.I.toFixed(1)} A=${eval_.pillars.A.toFixed(1)} P=${eval_.pillars.P.toFixed(1)}]`,
+        `${agentId} iter ${iteration}: PQI=${eval_.pqi.toFixed(2)} [Q=${eval_.pillars.Q.toFixed(1)} D=${eval_.pillars.D.toFixed(1)} F=${eval_.pillars.F.toFixed(1)} I=${eval_.pillars.I.toFixed(1)} A=${eval_.pillars.A.toFixed(1)} P=${eval_.pillars.P.toFixed(1)}]${lastTypeCompliant ? '' : ' ⚠ TYPE MISMATCH'}`,
       );
 
       const allPillarsAboveMin = Object.values(eval_.pillars).every((v) => v >= MIN_PILLAR);
@@ -177,9 +189,9 @@ export async function runRalphLoop(
         currentConfig = best.echartsOption;
         await renderEChartsConfig(conn, currentConfig);
         emitMessage(emit, `${agentId} regression detected (${eval_.pqi.toFixed(2)} vs best ${best.eval.pqi.toFixed(2)}). Reverting to iteration ${best.iteration}.`);
-        currentConfig = await generateConfig(spec, [...eval_.fixes, 'Try a different approach from previous attempts'], currentConfig);
+        ({ config: currentConfig, typeCompliant: lastTypeCompliant } = await generateConfig(spec, [...eval_.fixes, 'Try a different approach from previous attempts'], currentConfig));
       } else {
-        currentConfig = await generateConfig(spec, eval_.fixes, currentConfig!);
+        ({ config: currentConfig, typeCompliant: lastTypeCompliant } = await generateConfig(spec, eval_.fixes, currentConfig!));
       }
 
       emit({ type: 'STEP_FINISHED', stepName: `${agentId}-iter-${iteration}` });

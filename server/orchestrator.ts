@@ -178,12 +178,34 @@ function enforceSeriesType(config: any, expectedType: string): any {
   return config;
 }
 
+// ── Type compliance check on raw LLM output ──────────────────────────────
+function checkTypeCompliance(config: any, expectedType: string): boolean {
+  if (!config || typeof config !== 'object') return false;
+  if (!Array.isArray(config.series) || config.series.length === 0) return false;
+
+  for (const s of config.series) {
+    if (!s || typeof s !== 'object') return false;
+    if (s.type !== expectedType) return false;
+
+    if (expectedType === 'boxplot') {
+      if (!Array.isArray(s.data) || s.data.length === 0) return false;
+      const sample = s.data[0];
+      if (!Array.isArray(sample) || sample.length !== 5) return false;
+    }
+
+    if (expectedType === 'custom') {
+      if (!s.renderItem) return false;
+    }
+  }
+  return true;
+}
+
 // ── Generate ECharts config via Claude ──────────────────────────────────
 async function generateEChartsConfig(
   spec: AgentSpec,
   fixes?: string[],
   previousConfig?: object
-): Promise<object> {
+): Promise<{ config: object; typeCompliant: boolean }> {
   const systemPrompt = `You are an expert ECharts configuration generator producing publication-quality dashboard panels for a dark-theme control room.
 
 Generate a complete, valid ECharts option object as JSON.
@@ -247,15 +269,17 @@ Goals: ${spec.goals.join('; ')}`;
     const text = response.content[0].type === 'text' ? response.content[0].text : '';
     try {
       const clean = text.replace(/```(?:json)?\n?/g, '').replace(/\n?```$/g, '').trim();
-      const config = JSON.parse(clean);
-      return humanizeConfig(enforceSeriesType(config, spec.vizType.echartsType));
+      const rawConfig = JSON.parse(clean);
+      const typeCompliant = checkTypeCompliance(rawConfig, spec.vizType.echartsType);
+      const config = humanizeConfig(enforceSeriesType(rawConfig, spec.vizType.echartsType));
+      return { config, typeCompliant };
     } catch {
       if (attempt === 0) continue;
     }
   }
 
   // Both attempts failed — fallback to real data, never synthetic
-  return humanizeConfig(buildFallbackFromData(spec));
+  return { config: humanizeConfig(buildFallbackFromData(spec)), typeCompliant: false };
 }
 
 // ── Generate synthesis narrative via Claude ──────────────────────────────

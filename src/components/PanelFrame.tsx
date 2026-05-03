@@ -130,6 +130,9 @@ export default function PanelFrame({ agent, frames }: Props) {
               {isBuilding && <span className="iteration-dot" />}
               {isComplete && agent?.status === 'converged' && <span className="checkmark">✓</span>}
               {isComplete && agent?.status === 'failed' && <span className="status-x">✗</span>}
+              {agent?.typeCompliant === false && (
+                <span className="type-mismatch-badge" title="LLM produced wrong chart type">TYPE</span>
+              )}
               <span className="status-label-text">
                 {agent?.vizType}
               </span>
