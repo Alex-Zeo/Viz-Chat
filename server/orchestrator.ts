@@ -479,7 +479,7 @@ export async function runOrchestrator(
     const table = selectTableForViz(r.vizType, profile);
     let dataSlice = getDataSlice(company.id, table) as unknown as Record<string, unknown>;
 
-    if (table === 'geo_metrics' && (r.vizType.id === 'choropleth' || r.vizType.id === 'bubble-map')) {
+    if (table === 'geo_metrics' && r.vizType.echartsType !== 'bar' && (r.vizType.id === 'bubble-map' || r.vizType.id === 'flow-map')) {
       dataSlice = transformGeoForMap(dataSlice as unknown as Array<Record<string, unknown>>);
     }
 

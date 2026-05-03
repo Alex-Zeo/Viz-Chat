@@ -17,7 +17,7 @@ const MAX_ITERATIONS = 10;
 const CONVERGENCE_PQI = 0.72;
 const MIN_PILLAR = 0.50;
 const REGRESSION_THRESHOLD = 0.05;
-const MAX_STAGNATION = 2;
+const MAX_STAGNATION = 3;
 
 function configHash(config: object): string {
   return createHash('md5').update(JSON.stringify(config)).digest('hex').slice(0, 12);

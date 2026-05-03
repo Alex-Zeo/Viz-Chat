@@ -1,14 +1,15 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { ControlRoomState } from '../../server/types';
+import type { ControlRoomState, WireFrame, AgentStatus } from '../../server/types';
 
-export interface RunHistoryEntry {
+export interface RunSnapshot {
   id: string;
   query: string;
   company: string;
   timestamp: number;
   synthesis?: string;
   wallClockMs?: number;
-  agentCount: number;
+  agents: AgentStatus[];
+  frames: Record<string, WireFrame[]>;
 }
 
 const INITIAL_STATE: ControlRoomState = {
@@ -22,8 +23,9 @@ const INITIAL_STATE: ControlRoomState = {
 };
 
 export function useControlRoom() {
-  const [state, setState] = useState<ControlRoomState>(INITIAL_STATE);
-  const [history, setHistory] = useState<RunHistoryEntry[]>([]);
+  const [liveState, setLiveState] = useState<ControlRoomState>(INITIAL_STATE);
+  const [runs, setRuns] = useState<RunSnapshot[]>([]);
+  const [activeRunId, setActiveRunId] = useState<string | null>(null);
   const lastRunRef = useRef<string>('');
 
   useEffect(() => {
@@ -31,23 +33,27 @@ export function useControlRoom() {
     es.onmessage = (evt) => {
       try {
         const newState: ControlRoomState = JSON.parse(evt.data);
-        setState(newState);
+        setLiveState(newState);
 
-        // Track completed runs in history
         if (newState.stage === 'done' && newState.query && newState.query !== lastRunRef.current) {
           lastRunRef.current = newState.query;
-          setHistory(prev => {
-            const entry: RunHistoryEntry = {
-              id: `${Date.now()}`,
-              query: newState.query,
-              company: newState.company,
-              timestamp: Date.now(),
-              synthesis: newState.synthesis,
-              wallClockMs: newState.wallClockMs,
-              agentCount: newState.agents.length,
-            };
-            return [entry, ...prev].slice(0, 20);
-          });
+          const snapshot: RunSnapshot = {
+            id: `run-${Date.now()}`,
+            query: newState.query,
+            company: newState.company,
+            timestamp: Date.now(),
+            synthesis: newState.synthesis,
+            wallClockMs: newState.wallClockMs,
+            agents: newState.agents,
+            frames: newState.frames,
+          };
+          setRuns(prev => [...prev, snapshot].slice(-20));
+          setActiveRunId(snapshot.id);
+        }
+
+        // When a new run starts, clear the viewed snapshot so live state shows
+        if (newState.stage !== 'idle' && newState.stage !== 'done') {
+          setActiveRunId(null);
         }
       } catch {}
     };
@@ -55,8 +61,26 @@ export function useControlRoom() {
   }, []);
 
   const setCompany = useCallback((slug: string) => {
-    setState((prev) => ({ ...prev, company: slug }));
+    setLiveState((prev) => ({ ...prev, company: slug }));
   }, []);
 
-  return { state, setCompany, history };
+  const selectRun = useCallback((runId: string) => {
+    setActiveRunId(runId);
+  }, []);
+
+  // The "display state" is either a historical snapshot or the live state
+  const activeSnapshot = activeRunId ? runs.find(r => r.id === activeRunId) : null;
+  const displayState: ControlRoomState = activeSnapshot
+    ? {
+        query: activeSnapshot.query,
+        company: activeSnapshot.company,
+        stage: 'done',
+        agents: activeSnapshot.agents,
+        frames: activeSnapshot.frames,
+        synthesis: activeSnapshot.synthesis,
+        wallClockMs: activeSnapshot.wallClockMs,
+      }
+    : liveState;
+
+  return { state: displayState, liveState, setCompany, runs, activeRunId, selectRun };
 }

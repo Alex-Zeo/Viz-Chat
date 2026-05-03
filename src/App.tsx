@@ -8,7 +8,7 @@ import AgentNarrative from './components/AgentNarrative';
 import { useControlRoom } from './hooks/useControlRoom';
 
 function ControlRoomApp() {
-  const { state, setCompany, history } = useControlRoom();
+  const { state, liveState, setCompany, runs, activeRunId, selectRun } = useControlRoom();
 
   return (
     <div className="app-layout">
@@ -28,12 +28,16 @@ function ControlRoomApp() {
           </div>
         </div>
         <CompositorGrid state={state} />
-        <AgentNarrative state={state} history={history} />
+        <AgentNarrative
+          liveState={liveState}
+          runs={runs}
+          activeRunId={activeRunId}
+          onSelectRun={selectRun}
+        />
       </div>
 
       <div className="sidebar-area">
         <CopilotSidebar
-          agentId="control_room"
           defaultOpen={true}
           clickOutsideToClose={false}
           hitEscapeToClose={false}
