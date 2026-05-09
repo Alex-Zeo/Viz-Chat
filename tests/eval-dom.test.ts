@@ -61,9 +61,9 @@ describe('DOM Eval', () => {
     });
   });
 
-  it('returns exactly 11 checks', () => {
+  it('returns exactly 12 checks', () => {
     const result = runDomEval(GOOD_HTML);
-    expect(result.checks.length).toBe(11);
+    expect(result.checks.length).toBe(12);
   });
 
   it('passes axis-labels-diverse when labels are unique', () => {

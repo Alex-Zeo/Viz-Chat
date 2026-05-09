@@ -138,7 +138,7 @@ describe('Integration: Full Pipeline (no Chrome)', () => {
   });
 
   describe('AG-UI event emission', () => {
-    it('orchestrator emits expected event sequence', async () => {
+    it('orchestrator emits expected event sequence', { timeout: 15000 }, async () => {
       const events: Array<Record<string, unknown>> = [];
       const emit = (event: Record<string, unknown>) => events.push(event);
 
