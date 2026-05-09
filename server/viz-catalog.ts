@@ -514,13 +514,13 @@ export const VIZ_CATALOG: VizType[] = [
   },
   {
     id: 'bullet',
-    name: 'Bullet Chart',
+    name: 'KPI Gauge',
     category: 'gauge',
-    echartsType: 'custom',
+    echartsType: 'gauge',
     whenToUse:
-      'Use to show performance of a metric against a target and qualitative ranges (poor, satisfactory, good) in a compact linear form.',
+      'Use to show a single KPI metric with progress toward a target in a radial gauge format.',
     whenToAvoid:
-      'Avoid when qualitative performance bands are not meaningful or when the audience is unfamiliar with the format.',
+      'Avoid when comparing many metrics side-by-side or when precise values matter more than relative position.',
     base: false,
     dataRequirements: {
       minSeries: 1,

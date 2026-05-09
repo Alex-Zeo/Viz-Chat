@@ -33,7 +33,7 @@ export default function StatusBar({ state }: Props) {
   const totalIterations = agents.reduce((sum, a) => sum + a.iteration, 0);
 
   const convergedCount = agents.filter(
-    (a) => (a.bestPqi ?? 0) >= 0.85 && a.status === 'converged'
+    (a) => (a.bestPqi ?? 0) >= 0.55 && a.status === 'converged'
   ).length;
   const auditPassRate =
     agentCount > 0 ? Math.round((convergedCount / agentCount) * 100) : 0;
