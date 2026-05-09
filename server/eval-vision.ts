@@ -71,23 +71,39 @@ function buildEvalPrompt(query: string, vizTypeName: string): string {
 
 The user asked: "${query}"
 
+CRITICAL: Before scoring, VERIFY the chart actually shows data. Look for visible bars, lines, points, slices, or other data-ink marks in the image. Do NOT claim "chart contains no data" if you can see data points — count them. If the chart area is completely empty/white/black with no marks, THEN it is blank.
+
+FAILURE CLASS CHECKLIST — check each BEFORE scoring. If any apply, enforce the ceiling:
+- Is function code visible as literal text in labels, axes, or tooltips (e.g., "function(v){return...}" rendered as a string)? → Q and F scores MUST be ≤ 0.1
+- Is the chart completely blank — no data-ink at all, just axes/grid/background? → ALL scores MUST be ≤ 0.1
+- Does the title echo the user query verbatim or just name the chart type (e.g., "Bar Chart" or "Show me revenue trends") instead of describing a data insight? → Q score MUST be ≤ 0.4
+- In a grouped/stacked/multi-series chart, are all series the SAME color? → A and P scores MUST be ≤ 0.3
+- Is there NO legend on a chart with 2+ series? → F score MUST be ≤ 0.4
+
 Score this visualization on 6 pillars (0.0 to 1.0 each):
 
-Q — Question Relevance (weight 0.25): Does this viz help answer the user's query? Is the right data shown? Does the title describe the insight, not the chart type? Does the subtitle provide a key takeaway number?
+Q — Question Relevance (weight 0.25): Does this viz help answer the user's query? Is the right data shown? Does the title describe the data insight (e.g., "Revenue Grew 23% YoY"), not the chart type or the query? Does the subtitle provide a key takeaway number?
 
 D — Data Density (weight 0.20): Data-ink ratio. Information per pixel. Is screen space used efficiently? Are labels and legends earning their space?
 
-F — Fidelity (weight 0.20): Axes labeled with units? Title present and descriptive? Legend clear? Numbers formatted with K/M suffixes? No clipping?
+F — Fidelity (weight 0.20): Axes labeled with units? Title present and descriptive? Legend clear and present for multi-series? Numbers formatted with K/M/B suffixes (not raw like 2800000000)? No clipping?
 
 I — Interactivity (weight 0.15): Does the config include tooltip, emphasis, and legend? (These exist in config but may not be visible in a static screenshot — score 0.7 if structure is correct even without hover state.)
 
-A — Accessibility (weight 0.10): Colorblind-safe palette? Readable font size? Sufficient contrast against dark background?
+A — Accessibility (weight 0.10): Colorblind-safe palette? Each series a DISTINCT color? Readable font size? Sufficient contrast against dark background?
 
-P — Polish (weight 0.10): Grid margins adequate? Series styling polished? Subtitle with contextual insight?
+P — Polish (weight 0.10): Grid margins adequate? Series styling polished? Bar corners rounded? Line widths appropriate?
 
-Scoring guidance: A well-structured chart with proper titles, labels, and data scores 0.6-0.8. Reserve 0.9+ for exceptional work. Score 0.4-0.5 for charts missing key elements.
+CALIBRATION ANCHORS — use these to calibrate your scores:
+- 0.9-1.0: Publication quality — descriptive insight title, formatted numbers ($2.8B not 2800000000), multi-color series with distinct palette, tooltips visible, legend present, polished styling
+- 0.6-0.8: Good chart with minor issues — title is decent, data is correct, colors work but could be better
+- 0.4-0.5: Usable but flawed — generic title, missing legend, raw unformatted numbers, minor layout issues
+- 0.1-0.3: Broken — blank chart area, function code visible as text, wrong data shown, unreadable labels
+- 0.0: Catastrophic — no chart rendered at all, completely white/black image
 
-Respond with ONLY this JSON (no markdown, no explanation):
+If you are uncertain about a score, round DOWN not up.
+
+Your response must be ONLY a JSON object. No markdown fences, no backticks, no explanation, no text before or after the JSON.
 {
   "Q": <number>,
   "D": <number>,

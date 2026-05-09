@@ -215,21 +215,29 @@ export async function runRalphLoop(
       if (wasStagnant) {
         stagnationCount++;
         if (stagnationCount >= MAX_STAGNATION) {
+          // Before breaking, push a fallback frame so there's always a "last resort" option
+          const fallbackConfig = buildFallbackConfig(spec);
+          await renderEChartsConfig(conn, fallbackConfig);
+          const fallbackHtml = await conn.page.content();
+          const fallbackDom = runDomEval(fallbackHtml, vizType.id);
+          const fallbackEval: PanelEval = {
+            pqi: fallbackDom.mechanicalScore * 0.5,
+            pillars: { Q: 0.3, D: 0.3, F: fallbackDom.mechanicalScore, I: 0.2, A: 0.3, P: 0.2 },
+            fixes: [],
+            mechanicalScore: fallbackDom.mechanicalScore,
+            tier: 'dom',
+            typeCompliant: true,
+          };
+          const fallbackFrame = await captureFrame(conn, iteration, fallbackConfig, fallbackEval);
+          frameStore.push(agentId, fallbackFrame);
+          pushFrame(agentId, fallbackFrame);
           emit({ type: 'STEP_FINISHED', stepName: `${agentId}-iter-${iteration}` });
           break;
         }
-        const diversityStrategies = [
-          ['Restructure the data grouping: if you used categories on X-axis, put them on Y instead.', 'Use a completely different color scheme from the Okabe-Ito palette.', 'If you had multiple series, consolidate to one; if one series, split into multiple.'],
-          ['Reverse the axis orientation (horizontal↔vertical).', 'Add visual emphasis: markLine, markPoint, or visualMap that was not present before.', 'Change the title to focus on a different insight from the same data.'],
-          ['Aggregate the data differently: if you showed per-item, show by group; if by group, show top-N ranking.', 'Use stacked layout if not already; if stacked, use side-by-side.', 'Pick a different subset of the data to highlight.'],
-        ];
-        const strategy = diversityStrategies[stagnationCount % diversityStrategies.length];
+        // First stagnation: single clear instruction to diverge
         ({ config: currentConfig, typeCompliant: lastTypeCompliant } = await generateConfig(
           spec,
-          [
-            `STAGNATION: your output was byte-identical to iteration ${iteration - stagnationCount}. You MUST diverge.`,
-            ...strategy,
-          ],
+          [`Your previous output was identical (iteration ${iteration - 1}). Generate a COMPLETELY different chart structure — different axis mapping, different data grouping, different visual emphasis.`],
           undefined,
         ));
       }

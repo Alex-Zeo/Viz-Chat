@@ -5,7 +5,7 @@ import { fileURLToPath } from 'url';
 import { mkdirSync } from 'fs';
 import { buildAgentHTML } from './design-tokens.js';
 import type { Frame, PanelEval } from './types.js';
-import { injectFormatters } from './format-numbers.js';
+import { injectFormatters, sanitizeConfig, SHORT_FIGURE_SOURCE } from './format-numbers.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const SCREENSHOTS_DIR = join(__dirname, '..', 'screenshots');
@@ -52,9 +52,51 @@ export async function renderEChartsConfig(
   conn: AgentConnection,
   echartsOption: object,
 ): Promise<void> {
-  const formatted = injectFormatters(JSON.parse(JSON.stringify(echartsOption)));
+  // 1. Deep clone to avoid mutating the original
+  const cloned = JSON.parse(JSON.stringify(echartsOption));
+  // 2. Strip any LLM-emitted function-code strings (e.g., "function(v) { ... }")
+  const sanitized = sanitizeConfig(cloned);
+  // 3. Apply safe template-based formatters (no JS functions — those get stripped by JSON serialization)
+  const formatted = injectFormatters(sanitized);
 
-  await conn.page.evaluate((option: object) => {
+  // Pass shortFigure source as a string so it can be reconstructed in the browser
+  const figSrc = SHORT_FIGURE_SOURCE;
+
+  await conn.page.evaluate((option: any, shortFigureSrc: string) => {
+    // Reconstruct shortFigure in the browser context where functions actually work
+    // This is safe: shortFigureSrc is our own shortFigure.toString(), not user input
+    const shortFigure = Function('return ' + shortFigureSrc)() as (n: number) => string;
+
+    // Inject real formatters in the browser context (functions survive here)
+    for (const axisKey of ['xAxis', 'yAxis']) {
+      if (!option[axisKey]) continue;
+      const axes = Array.isArray(option[axisKey]) ? option[axisKey] : [option[axisKey]];
+      for (const ax of axes) {
+        if (ax.type === 'value' || ax.type === 'log') {
+          ax.axisLabel = ax.axisLabel ?? {};
+          ax.axisLabel.formatter = (v: number) => shortFigure(v);
+        }
+      }
+    }
+    if (option.tooltip) {
+      option.tooltip.valueFormatter = (v: number) =>
+        typeof v === 'number' ? shortFigure(v) : v;
+    }
+    if (Array.isArray(option.series)) {
+      for (const s of option.series) {
+        if (!s) continue;
+        if (s.label?.show) {
+          s.label.formatter = (params: any) => {
+            const val = params?.value ?? params?.data?.value ?? params?.data;
+            return typeof val === 'number' ? shortFigure(val) : val;
+          };
+        }
+        if (s.type === 'gauge' && s.detail) {
+          s.detail.formatter = (v: number) => shortFigure(v);
+        }
+      }
+    }
+
     const echarts = (window as unknown as Record<string, unknown>)['echarts'] as {
       getInstanceByDom: (el: Element | null) => {
         setOption: (opt: object, opts: object) => void;
@@ -80,7 +122,7 @@ export async function renderEChartsConfig(
 
     const fresh = echarts.init(chartEl, 'dark');
     fresh.setOption(option, { notMerge: true });
-  }, formatted);
+  }, formatted, figSrc);
 
   await new Promise<void>((resolve) => setTimeout(resolve, 150));
 }

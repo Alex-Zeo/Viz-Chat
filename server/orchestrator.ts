@@ -237,6 +237,16 @@ async function generateEChartsConfig(
 
 Generate a complete, valid ECharts option object as JSON.
 
+CRITICAL ANTI-PATTERNS — NEVER DO THESE:
+1. ECHO-TITLE: title.text MUST describe the DATA INSIGHT (e.g., "Revenue Grew 23% YoY to $4.2M"). NEVER echo the user query or chart type name (e.g., NEVER "Grouped Bar Chart — Show me revenue trends").
+2. FUNCTION CODE LEAK: NEVER use function expressions or arrow functions in ANY field. For formatters, use ECharts template strings: "{value}B", "{value}K", "{value}%". NEVER write formatter: "function(v) {...}" or formatter: "(v) => ...". These render as visible garbage text.
+3. MONO-COLOR GROUPING: Each series in a multi-series chart MUST have a DIFFERENT color from the palette. Set itemStyle.color explicitly on each series, cycling through the palette.
+4. RAW NUMBER FORMATTING: Large numbers on axes and labels MUST use abbreviated suffixes. Show "$2.8B" not "2800000000". Use axisLabel.formatter with template strings like "{value} M".
+5. BUBBLE-AS-SCATTER: For bubble/scatter charts where size encodes a dimension, symbolSize MUST vary with data. Use a numeric mapping, NOT a fixed constant. Each point must have [x, y, size] data.
+6. MISSING LEGEND: Multi-series charts MUST include legend: { data: [...seriesNames], textStyle: { color: "#94a3b8" } }. Always.
+7. BLANK CHART: NEVER emit an empty data array. If data does not perfectly fit, reshape it — do NOT leave series.data as []. Every series must have at least one data point.
+8. BROKEN SERIES CONTINUITY: Line series must have ALL data points defined for every x-axis category. Use null for gaps — NEVER truncate the array mid-series or switch to scatter points.
+
 CRITICAL DATA RULES:
 - You MUST use the ACTUAL DATA provided in the data slice below. NEVER invent, fabricate, or use placeholder data.
 - NEVER use synthetic values like [10, 20, 30] or categories like ["A", "B", "C"]. Every data point must come from the provided data slice.
@@ -244,19 +254,21 @@ CRITICAL DATA RULES:
 - If the data slice doesn't perfectly fit the chart type, reshape the data — do NOT switch chart types.
 
 MUST INCLUDE:
-- title.text: Descriptive of the DATA insight, not the chart type (e.g. "Marketing Funnel: 172K Impressions → 489 Closes" not "Sankey Diagram")
+- title.text: A short DATA INSIGHT (under 60 chars). Summarize what the data shows, not what chart type it is.
 - title.textStyle: { color: "#f1f5f9", fontFamily: "'Inter', system-ui, sans-serif", fontSize: 13 }
-- tooltip: { trigger: "item" or "axis", with formatter for readable values }
+- tooltip: { trigger: "item" or "axis" } — use ECharts template strings for formatter, NEVER function bodies
 - grid: { left: 60, right: 40, top: 50, bottom: 40, containLabel: true } (for cartesian charts)
 - series[].type MUST be "${spec.vizType.echartsType}"
+- legend (when 2+ series): { data: [...seriesNames], textStyle: { color: "#94a3b8" } }
 
 COLOR RULES:
 - Okabe-Ito palette: ["#56b4e9", "#e69f00", "#009e73", "#d55e00", "#cc79a7", "#f0e442"]
 - Text: #f1f5f9 (primary), #94a3b8 (muted/labels)
 - All axisLabel.color: "#94a3b8"
+- Each series MUST get a distinct color from the palette: series[0] → "#56b4e9", series[1] → "#e69f00", series[2] → "#009e73", etc.
 
 POLISH:
-- Format large numbers: use K/M suffixes in tooltips and labels
+- Format large numbers using ECharts template strings: "{value} K", "{value} M", "{value} B". NEVER use function bodies for formatting.
 - axisTick.alignWithLabel: true for category axes
 - barWidth: "45%" with borderRadius: [4, 4, 0, 0] for bar charts
 - lineStyle.width: 2 for line series
@@ -264,10 +276,17 @@ POLISH:
 
 IMPORTANT: Respond with ONLY valid JSON. No markdown code fences, no explanation.`;
 
+  const rows = Array.isArray(spec.dataSlice) ? spec.dataSlice as Record<string, unknown>[] : [];
+  const firstRow = rows[0] ?? {};
+  const dataSummary = rows.length > 0
+    ? `\nData columns: ${Object.keys(firstRow).join(', ')}\nRow count: ${rows.length}\nSample values: ${JSON.stringify(firstRow)}`
+    : '\nData format: aggregated object (non-tabular)';
+
   let userPrompt = `Generate an ECharts ${spec.vizType.echartsType} config for: "${spec.query.rawQuery}"
 
 Viz type: ${spec.vizType.name} (${spec.vizType.whenToUse})
 ECharts series type (MANDATORY): ${spec.vizType.echartsType}
+${dataSummary}
 
 Data slice — USE THIS DATA, do NOT invent values:
 ${JSON.stringify(spec.dataSlice, null, 2).slice(0, 4000)}
@@ -460,6 +479,41 @@ function transformGeoForMap(
   } as unknown as Record<string, unknown>;
 }
 
+// ── Data-query alignment validation (F13) ───────────────────────────────
+function validateDataQueryAlignment(
+  dataSlice: Record<string, unknown>[] | Record<string, unknown>,
+  parsed: ParsedQuery
+): { aligned: boolean; availableMetrics: string[] } {
+  if (parsed.entities.length === 0) return { aligned: true, availableMetrics: [] };
+
+  const rows = Array.isArray(dataSlice) ? dataSlice : [];
+  if (rows.length === 0) return { aligned: true, availableMetrics: [] };
+
+  // Collect unique string values from key columns (metric, category, segment)
+  const keyColumns = ['metric', 'category', 'segment'];
+  const uniqueValues = new Set<string>();
+  for (const row of rows) {
+    for (const col of keyColumns) {
+      const val = row[col];
+      if (typeof val === 'string' && val.length > 0) {
+        uniqueValues.add(val.toLowerCase());
+      }
+    }
+  }
+
+  if (uniqueValues.size === 0) return { aligned: true, availableMetrics: [] };
+
+  const availableMetrics = [...new Set(rows.map(r => String(r['metric'] ?? '')).filter(Boolean))];
+
+  // Check if ANY entity matches ANY value (case-insensitive substring match both ways)
+  const lowerEntities = parsed.entities.map(e => e.toLowerCase());
+  const aligned = lowerEntities.some(entity =>
+    [...uniqueValues].some(val => val.includes(entity) || entity.includes(val))
+  );
+
+  return { aligned, availableMetrics };
+}
+
 // ── Main orchestrator pipeline ───────────────────────────────────────────
 export async function runOrchestrator(
   query: string,
@@ -518,8 +572,15 @@ export async function runOrchestrator(
   state.stage = 'ranking';
   emitSnapshot();
   emit({ type: 'STEP_STARTED', stepName: 'rank' });
+  const LLM_FRIENDLY_TYPES = new Set(['bar', 'line', 'pie', 'scatter', 'gauge', 'radar', 'heatmap', 'funnel']);
+
   const baseRanked = rankVizTypes(parsed, profile, undefined, 4);
-  const ranked = promoteVizTypes(baseRanked, profile, parsed);
+  const promoted = promoteVizTypes(baseRanked, profile, parsed);
+  // Demote viz types the LLM can't reliably generate (boxplot, custom renderItem, sankey, etc.)
+  // Keep them as fallbacks but push to the back of the rankings
+  const friendly = promoted.filter(r => LLM_FRIENDLY_TYPES.has(r.vizType.echartsType));
+  const unfriendly = promoted.filter(r => !LLM_FRIENDLY_TYPES.has(r.vizType.echartsType));
+  const ranked = [...friendly, ...unfriendly].slice(0, 4);
   emitStageTool(
     emit,
     'rank',
@@ -550,6 +611,52 @@ export async function runOrchestrator(
     }
     let dataSlice = getDataSlice(company.id, table, Object.keys(filters).length > 0 ? filters : undefined) as unknown as Record<string, unknown>;
 
+    // F13: Validate data-query alignment before proceeding
+    const alignment = validateDataQueryAlignment(dataSlice as unknown as Record<string, unknown>[], parsed);
+    let alignmentNote = '';
+    if (!alignment.aligned) {
+      // Try alternative tables from the profile
+      let foundAligned = false;
+      for (const altTable of profile.tables) {
+        if (altTable === table) continue;
+        try {
+          const altSlice = getDataSlice(company.id, altTable) as unknown as Record<string, unknown>;
+          const altAlignment = validateDataQueryAlignment(altSlice as unknown as Record<string, unknown>[], parsed);
+          if (altAlignment.aligned) {
+            dataSlice = altSlice;
+            foundAligned = true;
+            break;
+          }
+        } catch { /* skip tables that fail */ }
+      }
+
+      if (!foundAligned && table === 'time_series' && alignment.availableMetrics.length > 0) {
+        // Try to find a metric that matches an entity via substring
+        const lowerEntities = parsed.entities.map(e => e.toLowerCase());
+        const matchedAltMetric = alignment.availableMetrics.find(m =>
+          lowerEntities.some(e => m.toLowerCase().includes(e) || e.includes(m.toLowerCase()))
+        );
+        if (matchedAltMetric) {
+          try {
+            const refilteredSlice = getDataSlice(company.id, 'time_series', { metric: matchedAltMetric });
+            if (refilteredSlice.length > 0) {
+              dataSlice = refilteredSlice as unknown as Record<string, unknown>;
+              foundAligned = true;
+            }
+          } catch { /* keep original */ }
+        }
+      }
+
+      if (!foundAligned) {
+        // Last resort: keep data but tell the LLM what columns are available
+        const entityStr = parsed.entities.join(', ');
+        const metricStr = alignment.availableMetrics.length > 0
+          ? alignment.availableMetrics.join(', ')
+          : Object.keys((Array.isArray(dataSlice) ? (dataSlice as any)[0] : dataSlice) ?? {}).filter(k => k !== 'company_id' && k !== 'id').join(', ');
+        alignmentNote = `NOTE: Available data columns are [${metricStr}]. Map the closest column to the user's question about [${entityStr}].`;
+      }
+    }
+
     if (table === 'geo_metrics' && r.vizType.echartsType !== 'bar' && (r.vizType.id === 'bubble-map' || r.vizType.id === 'flow-map')) {
       dataSlice = transformGeoForMap(dataSlice as unknown as Array<Record<string, unknown>>);
     }
@@ -577,6 +684,7 @@ export async function runOrchestrator(
         ...(r.dimensionId ? [`Dimension: ${r.dimensionId}`] : []),
         ...(r.dimensionGoal ? [r.dimensionGoal] : []),
         ...kpiGoals,
+        ...(alignmentNote ? [alignmentNote] : []),
       ],
       designTokens: DESIGN_TOKENS_CSS,
       query: parsed,
