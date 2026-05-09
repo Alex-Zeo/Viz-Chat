@@ -3,7 +3,7 @@ import { EventEncoder } from '@ag-ui/encoder';
 import type { BaseEvent } from '@ag-ui/core';
 import type { Request, Response } from 'express';
 import type { EmitFn } from './types.js';
-import { runOrchestrator } from './orchestrator.js';
+import { runOrchestrator, runPanelRefine } from './orchestrator.js';
 
 /**
  * Create an emitter function that encodes AG-UI events and writes them
@@ -80,14 +80,22 @@ export async function agentHandler(req: Request, res: Response): Promise<void> {
   // 4. Create emitter
   const emit = createEmitter(encoder, res);
 
-  // 5. Emit RUN_STARTED
+  // 5. Detect /panel N command for single-panel refinement
+  const panelMatch = query.match(/^\/panel\s+([1-4])\s+(.*)/is);
+
+  // 6. Emit RUN_STARTED
   emit({ type: 'RUN_STARTED', threadId, runId });
 
   try {
-    // 6. Run orchestrator pipeline
-    await runOrchestrator(query, companySlug, emit, threadId, runId);
+    if (panelMatch) {
+      const panelIndex = parseInt(panelMatch[1], 10) - 1;
+      const feedback = panelMatch[2].trim();
+      console.log(`[panel-refine] Panel ${panelIndex + 1}: "${feedback}"`);
+      await runPanelRefine(panelIndex, feedback, emit, threadId, runId);
+    } else {
+      await runOrchestrator(query, companySlug, emit, threadId, runId);
+    }
 
-    // 7. Emit RUN_FINISHED
     emit({ type: 'RUN_FINISHED', threadId, runId });
   } catch (err: unknown) {
     const message = err instanceof Error ? err.message : String(err);

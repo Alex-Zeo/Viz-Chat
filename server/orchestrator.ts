@@ -9,7 +9,13 @@ import { runRalphLoop } from './ralph.js';
 import { createToolEmitters } from './agent.js';
 import { FrameStore } from './frame-store.js';
 import { runVerifyStage } from './verify.js';
-import { publishState } from './state-bus.js';
+import { publishState, getCurrentState } from './state-bus.js';
+
+let lastRunSpecs: AgentSpec[] = [];
+let lastRunFrameStore: FrameStore | null = null;
+
+export function getLastRunSpecs(): AgentSpec[] { return lastRunSpecs; }
+export function getLastRunFrameStore(): FrameStore | null { return lastRunFrameStore; }
 
 // ── Intent keywords for local parser ─────────────────────────────────────
 const INTENT_PATTERNS: Record<string, RegExp> = {
@@ -607,6 +613,9 @@ export async function runOrchestrator(
 
   emit({ type: 'STEP_FINISHED', stepName: 'build' });
 
+  lastRunSpecs = specs;
+  lastRunFrameStore = frameStore;
+
   // STAGE 6: COMPOSE
   state.stage = 'composing';
   for (const spec of specs) {
@@ -677,4 +686,119 @@ export async function runOrchestrator(
   emitSnapshot();
 
   emit({ type: 'STEP_FINISHED', stepName: 'answer' });
+}
+
+// ── Panel refinement (single-agent re-run with user feedback) ────────────
+export async function runPanelRefine(
+  panelIndex: number,
+  feedback: string,
+  emit: EmitFn,
+  threadId: string,
+  runId: string,
+): Promise<void> {
+  const spec = lastRunSpecs[panelIndex];
+  const frameStore = lastRunFrameStore;
+  if (!spec || !frameStore) {
+    emitText(emit, `No panel ${panelIndex + 1} found. Run a query first to generate panels.`);
+    return;
+  }
+
+  const currentState = getCurrentState();
+  if (!currentState) {
+    emitText(emit, 'No active dashboard state. Run a query first.');
+    return;
+  }
+
+  const state: ControlRoomState = { ...currentState, stage: 'building' };
+
+  function emitSnapshot(): void {
+    emit({ type: 'STATE_SNAPSHOT', snapshot: { ...state } });
+    publishState({ ...state });
+  }
+
+  function toWireFrame(f: { iteration: number; echartsOption: object; eval: import('./types.js').PanelEval }): WireFrame {
+    return { iteration: f.iteration, echartsOption: f.echartsOption, eval: f.eval };
+  }
+
+  const agentId = spec.agentId;
+  const agentIdx = state.agents.findIndex(a => a.agentId === agentId);
+  if (agentIdx >= 0) {
+    state.agents[agentIdx] = { ...state.agents[agentIdx], status: 'building', iteration: 0 };
+  }
+  emitSnapshot();
+
+  emit({ type: 'STEP_STARTED', stepName: `refine-panel-${panelIndex + 1}` });
+  emitText(emit, `Refining panel ${panelIndex + 1} (${spec.vizType.name}): "${feedback}"`);
+
+  const toolEmitters = createToolEmitters(emit);
+
+  const bestFrame = frameStore.getBestFrame(agentId);
+  const userFixes = [
+    `USER FEEDBACK: ${feedback}`,
+    'Apply the user\'s requested changes while keeping the chart type and data intact.',
+  ];
+
+  function updateAgentState(_agentId: string, update: Partial<AgentStatus>): void {
+    if (agentIdx >= 0) {
+      state.agents[agentIdx] = { ...state.agents[agentIdx], ...update };
+    }
+  }
+
+  function pushFrame(_agentId: string, frame: { iteration: number; echartsOption: object; eval: import('./types.js').PanelEval }): void {
+    if (!state.frames[agentId]) state.frames[agentId] = [];
+    state.frames[agentId].push(toWireFrame(frame));
+    emitSnapshot();
+  }
+
+  const refineSpec: AgentSpec = {
+    ...spec,
+    goals: [...spec.goals, `User refinement: ${feedback}`],
+  };
+
+  const result = await runRalphLoop(
+    refineSpec,
+    frameStore,
+    emit,
+    (s, fixes, prev) => generateEChartsConfig(s, fixes ? [...userFixes, ...fixes] : userFixes, prev ?? bestFrame?.echartsOption),
+    updateAgentState,
+    pushFrame,
+    toolEmitters,
+  ).catch(err => {
+    emitText(emit, `Refinement failed: ${(err as Error).message}`);
+    return null;
+  });
+
+  if (result) {
+    state.frames[agentId] = frameStore.getFrames(agentId).map(toWireFrame);
+    if (agentIdx >= 0) {
+      state.agents[agentIdx] = { ...state.agents[agentIdx], status: 'converged' };
+    }
+
+    const toolCallId = `a2ui-${agentId}`;
+    emit({ type: 'TOOL_CALL_START', toolCallId, toolCallName: 'render_a2ui' });
+    emit({
+      type: 'TOOL_CALL_ARGS',
+      toolCallId,
+      delta: JSON.stringify({
+        surfaceId: agentId,
+        catalogId: 'control-room-catalog',
+        components: [{
+          id: 'root',
+          component: 'EChartsPanel',
+          option: result.echartsOption,
+          height: '360px',
+        }],
+      }),
+    });
+    emit({ type: 'TOOL_CALL_END', toolCallId });
+    emit({ type: 'TOOL_CALL_RESULT', toolCallId, messageId: uuid(), content: `Panel ${panelIndex + 1} refined`, role: 'tool' });
+  }
+
+  state.stage = 'done';
+  emitSnapshot();
+  emit({ type: 'STEP_FINISHED', stepName: `refine-panel-${panelIndex + 1}` });
+
+  emitText(emit, result
+    ? `Panel ${panelIndex + 1} refined — PQI ${result.eval.pqi.toFixed(2)}`
+    : `Panel ${panelIndex + 1} refinement failed.`);
 }
