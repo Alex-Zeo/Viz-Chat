@@ -52,7 +52,9 @@ export async function generateImage(
 
   const data = await resp.json();
   const msg = data.choices?.[0]?.message;
-  if (!msg) throw new Error('No message in OpenRouter response');
+  if (!msg) {
+    throw new Error(`No message in OpenRouter response. Body: ${JSON.stringify(data).slice(0, 1000)}`);
+  }
 
   const imageUrl = extractImageUrl(msg);
   if (!imageUrl) throw new Error(`No image in response. Keys: ${Object.keys(msg).join(', ')}`);

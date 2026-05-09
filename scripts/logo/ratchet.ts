@@ -38,7 +38,7 @@ export async function runCandidateRatchet(
     saveImage(imageBuf, imagePath);
 
     console.log(`  [${variant.id}-${candidateIndex}] iter ${iter}: assessing...`);
-    const scores = await assessLogo(imagePath);
+    const scores = await assessLogo(apiKey, imagePath);
     const lqi = computeLqi(scores);
 
     const result: IterationResult = {
