@@ -142,7 +142,7 @@ html, body, #root {
   text-overflow: ellipsis;
   padding: 4px 12px;
   border-radius: var(--radius-sm);
-  background: rgba(30, 41, 59, 0.6);
+  background: var(--surface);
   border: 1px solid var(--border);
 }
 
@@ -176,8 +176,10 @@ html, body, #root {
   border-color: var(--blue);
 }
 .stage-badge[data-stage="done"] {
-  color: var(--green);
+  color: var(--bg);
+  background: var(--green);
   border-color: var(--green);
+  font-weight: 700;
 }
 
 /* ── Compositor Grid ────────────────────────────────────────────── */
@@ -282,7 +284,7 @@ html, body, #root {
   flex-shrink: 0;
   padding: 4px 8px;
   border-top: 1px solid var(--border);
-  background: rgba(15, 23, 42, 0.6);
+  background: var(--surface);
   gap: 8px;
   min-height: 30px;
 }
@@ -686,12 +688,12 @@ cpk-web-inspector {
 }
 
 .collapsible-run:hover:not(.collapsible-run--active) {
-  background: rgba(86, 180, 233, 0.06);
+  background: var(--accent-glow);
 }
 
 .collapsible-run--active {
   cursor: default;
-  background: rgba(86, 180, 233, 0.08);
+  background: var(--accent-glow);
   border-left: 2px solid var(--blue);
 }
 
@@ -867,22 +869,112 @@ cpk-web-inspector {
   background: rgba(15, 20, 35, 0.6);
 }
 
-/* ── Obsidian: hairline borders ────────────────────────────────── */
-[data-theme="obsidian"] .panel-frame,
-[data-theme="obsidian"] .sidebar-area,
-[data-theme="obsidian"] .status-bar-area,
-[data-theme="obsidian"] .panel-control-bar,
-[data-theme="obsidian"] .collapsible-run {
-  border-width: 0.5px;
+/* ── Obsidian: warm, premium, gold-accented ───────────────────── */
+[data-theme="obsidian"] #root {
+  background:
+    radial-gradient(ellipse at 50% 0%, rgba(232, 179, 65, 0.06) 0%, transparent 50%),
+    var(--bg);
 }
 
-/* ── Phosphor: terminal glow ───────────────────────────────────── */
+[data-theme="obsidian"] .compositor-header {
+  border-bottom: 1px solid rgba(232, 179, 65, 0.15);
+  padding-bottom: 10px;
+}
+
+[data-theme="obsidian"] .panel-frame {
+  border-width: 1px;
+  border-color: rgba(255, 255, 255, 0.08);
+}
+
+[data-theme="obsidian"] .panel-frame.panel-complete {
+  border-color: var(--green);
+  border-width: 1px;
+}
+
+[data-theme="obsidian"] .panel-frame.panel-building {
+  border-color: var(--blue);
+  box-shadow: 0 0 0 1px var(--blue), 0 0 24px rgba(232, 179, 65, 0.12);
+}
+
+[data-theme="obsidian"] .sidebar-area {
+  background: #111113;
+  border-left-color: rgba(232, 179, 65, 0.12);
+}
+
+[data-theme="obsidian"] .run-history__header {
+  border-bottom: 1px solid rgba(232, 179, 65, 0.1);
+}
+
+[data-theme="obsidian"] .status-bar {
+  background: #111113;
+  border-top-color: rgba(232, 179, 65, 0.12);
+}
+
+[data-theme="obsidian"] .stage-badge[data-stage="done"] {
+  background: var(--blue);
+  border-color: var(--blue);
+  color: #09090b;
+}
+
+[data-theme="obsidian"] .panel-control-bar {
+  border-top-color: rgba(255, 255, 255, 0.06);
+}
+
+/* ── Phosphor: terminal CRT, electric green ───────────────────── */
+[data-theme="phosphor"] #root {
+  background:
+    repeating-linear-gradient(
+      0deg,
+      transparent,
+      transparent 2px,
+      rgba(0, 255, 135, 0.015) 2px,
+      rgba(0, 255, 135, 0.015) 4px
+    ),
+    radial-gradient(ellipse at 50% 50%, rgba(0, 255, 135, 0.04) 0%, transparent 70%),
+    var(--bg);
+}
+
+[data-theme="phosphor"] .compositor-header {
+  border-bottom: 1px solid rgba(0, 255, 135, 0.12);
+  padding-bottom: 10px;
+}
+
+[data-theme="phosphor"] .panel-frame {
+  border-color: rgba(0, 255, 135, 0.12);
+}
+
 [data-theme="phosphor"] .panel-frame.panel-building {
   box-shadow: 0 0 0 1px var(--blue), 0 0 20px rgba(0, 255, 135, 0.2), 0 0 60px rgba(0, 255, 135, 0.06);
 }
 
 [data-theme="phosphor"] .panel-frame.panel-complete {
+  border-color: var(--green);
   box-shadow: 0 0 0 1px var(--green), 0 0 12px rgba(34, 197, 94, 0.15);
+}
+
+[data-theme="phosphor"] .sidebar-area {
+  background: #111111;
+  border-left-color: rgba(0, 255, 135, 0.1);
+}
+
+[data-theme="phosphor"] .status-bar {
+  background: #0e0e0e;
+  border-top-color: rgba(0, 255, 135, 0.1);
+}
+
+[data-theme="phosphor"] .stage-badge[data-stage="done"] {
+  background: var(--blue);
+  border-color: var(--blue);
+  color: #0a0a0a;
+  text-shadow: 0 0 8px rgba(0, 255, 135, 0.4);
+}
+
+[data-theme="phosphor"] .panel-title {
+  text-shadow: 0 0 12px rgba(0, 255, 135, 0.2);
+}
+
+[data-theme="phosphor"] .query-display {
+  border-color: rgba(0, 255, 135, 0.15);
 }
 
 /* ── Theme Toggle ──────────────────────────────────────────────── */
