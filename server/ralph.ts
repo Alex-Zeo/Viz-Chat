@@ -65,6 +65,37 @@ function configHash(config: object): string {
   return createHash('md5').update(JSON.stringify(config)).digest('hex').slice(0, 12);
 }
 
+function structuralFingerprint(config: object): string {
+  const c = config as Record<string, unknown>;
+  const skeleton: Record<string, unknown> = {};
+
+  if (Array.isArray(c.series)) {
+    skeleton.series = (c.series as Record<string, unknown>[]).map(s => ({
+      type: s.type,
+      data: s.data,
+      ...(s.encode ? { encode: s.encode } : {}),
+    }));
+  }
+
+  const extractData = (axis: unknown) => {
+    if (!axis || typeof axis !== 'object') return undefined;
+    const a = axis as Record<string, unknown>;
+    return { type: a.type, data: a.data };
+  };
+
+  skeleton.xAxis = Array.isArray(c.xAxis)
+    ? (c.xAxis as unknown[]).map(extractData)
+    : extractData(c.xAxis);
+  skeleton.yAxis = Array.isArray(c.yAxis)
+    ? (c.yAxis as unknown[]).map(extractData)
+    : extractData(c.yAxis);
+
+  if (c.radar) skeleton.radar = c.radar;
+  if (c.geo) skeleton.geo = c.geo;
+
+  return createHash('md5').update(JSON.stringify(skeleton)).digest('hex').slice(0, 12);
+}
+
 export type AgentStateUpdater = (agentId: string, update: Partial<AgentStatus>) => void;
 export type FramePusher = (agentId: string, frame: Frame) => void;
 
@@ -138,7 +169,7 @@ export async function runRalphLoop(
         lastTypeCompliant = true;
       }
 
-      const hash = configHash(currentConfig!);
+      const hash = structuralFingerprint(currentConfig!);
       if (seenHashes.has(hash)) {
         stagnationCount++;
         emitMessage(emit, `${agentId} iter ${iteration}: stagnation detected (hash ${hash} seen before, count=${stagnationCount}). Forcing redesign.`, toolEmitters, agentId);
@@ -162,7 +193,7 @@ export async function runRalphLoop(
           undefined,
         ));
       }
-      seenHashes.add(configHash(currentConfig!));
+      seenHashes.add(structuralFingerprint(currentConfig!));
 
       await renderEChartsConfig(conn, currentConfig!);
 
