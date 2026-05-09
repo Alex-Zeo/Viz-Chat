@@ -1,10 +1,27 @@
 import { GoogleGenerativeAI } from '@google/generative-ai';
-import { execFile } from 'child_process';
-import { promisify } from 'util';
+import { spawn } from 'child_process';
 import { readFileSync } from 'fs';
 import type { PanelEval } from './types.js';
 
-const execFileAsync = promisify(execFile);
+function claudeCli(prompt: string): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const chunks: Buffer[] = [];
+    const child = spawn('claude', ['-p', '--dangerously-skip-permissions', '--effort', 'max', '--model', 'claude-opus-4-6'], {
+      stdio: ['pipe', 'pipe', 'pipe'],
+      timeout: 120_000,
+    });
+    child.stdout.on('data', (d: Buffer) => chunks.push(d));
+    child.stderr.on('data', () => {});
+    child.on('error', reject);
+    child.on('close', (code) => {
+      const out = Buffer.concat(chunks).toString();
+      if (code !== 0 && !out) reject(new Error(`claude exited ${code}`));
+      else resolve(out);
+    });
+    child.stdin.write(prompt);
+    child.stdin.end();
+  });
+}
 const GEMINI_KEY = process.env.GEMINI_API_KEY ?? '';
 const useGemini = GEMINI_KEY.length > 0;
 const genAI = useGemini ? new GoogleGenerativeAI(GEMINI_KEY) : null;
@@ -31,12 +48,7 @@ export async function runVisionEval(
     });
     responseText = result.response.text();
   } else {
-    const visionPrompt = `[Image at ${screenshotPath}]\n\n${prompt}`;
-    const { stdout } = await execFileAsync('claude', ['-p', visionPrompt, '--model', 'opus'], {
-      maxBuffer: 1024 * 1024,
-      timeout: 60_000,
-    });
-    responseText = stdout;
+    responseText = await claudeCli(`[Image at ${screenshotPath}]\n\n${prompt}`);
   }
 
   const parsed = parseEvalResponse(responseText);

@@ -15,7 +15,7 @@ import { publishState, getCurrentState } from './state-bus.js';
 function claudeCli(prompt: string): Promise<string> {
   return new Promise((resolve, reject) => {
     const chunks: Buffer[] = [];
-    const child = spawn('claude', ['-p', '--model', 'opus'], {
+    const child = spawn('claude', ['-p', '--dangerously-skip-permissions', '--effort', 'max', '--model', 'claude-opus-4-6'], {
       stdio: ['pipe', 'pipe', 'pipe'],
       timeout: 120_000,
     });
@@ -75,12 +75,7 @@ async function llmGenerate(systemPrompt: string, userPrompt: string): Promise<st
     });
     return result.response.text();
   }
-  const combined = `${systemPrompt}\n\n${userPrompt}`;
-  const { stdout } = await execFileAsync('claude', ['-p', combined, '--model', 'opus'], {
-    maxBuffer: 1024 * 1024,
-    timeout: 60_000,
-  });
-  return stdout;
+  return claudeCli(`${systemPrompt}\n\n${userPrompt}`);
 }
 
 // ── Format large numbers for gauge display ─────────────────────────────
