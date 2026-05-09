@@ -585,6 +585,32 @@ export async function runOrchestrator(
   }
   emitSnapshot();
   emit({ type: 'STEP_STARTED', stepName: 'compose' });
+
+  // Emit render_a2ui tool calls so A2UIMiddleware surfaces panels inline in chat
+  for (const spec of specs) {
+    const bestFrame = frameStore.getBestFrame(spec.agentId);
+    if (!bestFrame) continue;
+    const toolCallId = `a2ui-${spec.agentId}`;
+    emit({ type: 'TOOL_CALL_START', toolCallId, toolCallName: 'render_a2ui' });
+    emit({
+      type: 'TOOL_CALL_ARGS',
+      toolCallId,
+      delta: JSON.stringify({
+        surfaceId: spec.agentId,
+        catalogId: 'control-room-catalog',
+        components: [
+          {
+            id: 'root',
+            component: 'EChartsPanel',
+            option: bestFrame.echartsOption,
+            height: '360px',
+          },
+        ],
+      }),
+    });
+    emit({ type: 'TOOL_CALL_END', toolCallId });
+  }
+
   emitText(emit, `All panels composed. ${results.filter(Boolean).length}/4 agents completed successfully.`);
   emit({ type: 'STEP_FINISHED', stepName: 'compose' });
 

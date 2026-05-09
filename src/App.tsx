@@ -6,6 +6,7 @@ import StatusBar from './components/StatusBar';
 import CompanySelector from './components/CompanySelector';
 import RunHistory from './components/RunHistory';
 import { useControlRoom } from './hooks/useControlRoom';
+import { controlRoomCatalog } from './a2ui/echarts-catalog';
 
 function ControlRoomApp() {
   const { state, liveState, setCompany, runs, activeRunId, selectRun } = useControlRoom();
@@ -59,7 +60,7 @@ Current stage: ${state.stage}.`}
 
 export default function App() {
   return (
-    <CopilotKit runtimeUrl="/copilotkit">
+    <CopilotKit runtimeUrl="/copilotkit" a2ui={{ catalog: controlRoomCatalog }}>
       <ControlRoomApp />
     </CopilotKit>
   );

@@ -61,6 +61,19 @@ const runtime = new CopilotRuntime({
       description: 'Self-assembling control room agent that generates data visualizations',
     }),
   },
+  a2ui: {
+    schema: [
+      {
+        name: 'EChartsPanel',
+        description: 'Apache ECharts visualization panel for rendering interactive charts',
+        props: {
+          option: { type: 'object', description: 'ECharts option configuration' },
+          height: { type: 'string', description: 'CSS height value' },
+        },
+      },
+    ],
+    injectA2UITool: true,
+  },
 });
 
 const copilotHandler = copilotRuntimeNodeExpressEndpoint({
