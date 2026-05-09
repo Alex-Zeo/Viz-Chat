@@ -1,7 +1,6 @@
 import { v4 as uuid } from 'uuid';
 import { GoogleGenerativeAI } from '@google/generative-ai';
-import { execFile } from 'child_process';
-import { promisify } from 'util';
+import { spawn } from 'child_process';
 import type { ParsedQuery, AgentSpec, EmitFn, VizType, DataProfile, DashboardDqi, ControlRoomState, WireFrame, AgentStatus } from './types.js';
 import { getCompanyBySlug, getDataProfile, getDataSlice, getKpiContext } from './db.js';
 import { rankVizTypes } from './ranker.js';
@@ -13,7 +12,25 @@ import { FrameStore } from './frame-store.js';
 import { runVerifyStage } from './verify.js';
 import { publishState, getCurrentState } from './state-bus.js';
 
-const execFileAsync = promisify(execFile);
+function claudeCli(prompt: string): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const chunks: Buffer[] = [];
+    const child = spawn('claude', ['-p', '--model', 'opus'], {
+      stdio: ['pipe', 'pipe', 'pipe'],
+      timeout: 120_000,
+    });
+    child.stdout.on('data', (d: Buffer) => chunks.push(d));
+    child.stderr.on('data', () => {});
+    child.on('error', reject);
+    child.on('close', (code) => {
+      const out = Buffer.concat(chunks).toString();
+      if (code !== 0 && !out) reject(new Error(`claude exited ${code}`));
+      else resolve(out);
+    });
+    child.stdin.write(prompt);
+    child.stdin.end();
+  });
+}
 
 let lastRunSpecs: AgentSpec[] = [];
 let lastRunFrameStore: FrameStore | null = null;
