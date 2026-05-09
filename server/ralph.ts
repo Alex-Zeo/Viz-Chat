@@ -293,7 +293,7 @@ export async function runRalphLoop(
 
       if (DEMO_MODE) {
         eval_ = {
-          pqi: domResult.mechanicalScore * 0.9,
+          pqi: domResult.mechanicalScore * 0.7,
           pillars: { Q: 0.7, D: 0.7, F: domResult.mechanicalScore, I: 0.6, A: 0.6, P: 0.6 },
           fixes: domResult.fixes,
           mechanicalScore: domResult.mechanicalScore,

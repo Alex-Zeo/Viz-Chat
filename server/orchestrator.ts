@@ -13,7 +13,7 @@ import { publishState } from './state-bus.js';
 
 // ── Intent keywords for local parser ─────────────────────────────────────
 const INTENT_PATTERNS: Record<string, RegExp> = {
-  trend:        /\b(trend|growth|decline|over\s+time|change\s+over|trajectory)\b/i,
+  trend:        /\b(trends?|growth|decline|over\s+time|change\s+over|trajectory)\b/i,
   comparison:   /\b(compar|versus|vs\.?|between|against|benchmark)\b/i,
   distribution: /\b(distribut|spread|histogram|frequency|density)\b/i,
   composition:  /\b(breakdown|composition|share|proportion|part[\s-]to[\s-]whole|makeup)\b/i,
@@ -346,8 +346,13 @@ function parseQueryLocal(query: string): ParsedQuery {
 }
 
 // ── Table selector ───────────────────────────────────────────────────────
-function selectTableForViz(viz: VizType, profile: DataProfile): string {
+function selectTableForViz(viz: VizType, profile: DataProfile, parsed?: ParsedQuery): string {
   const available = new Set(profile.tables);
+
+  // Intent override: trend queries should always use time_series
+  if (parsed?.intents.includes('trend') && available.has('time_series')) {
+    return 'time_series';
+  }
 
   // Map viz categories/types to preferred tables
   const categoryPrefs: Record<string, string[]> = {
@@ -497,7 +502,7 @@ export async function runOrchestrator(
   const kpiContext = profile.tables.includes('time_series') ? getKpiContext(company.id) : [];
 
   const specs: AgentSpec[] = ranked.map((r, i) => {
-    const table = selectTableForViz(r.vizType, profile);
+    const table = selectTableForViz(r.vizType, profile, parsed);
     let dataSlice = getDataSlice(company.id, table) as unknown as Record<string, unknown>;
 
     if (table === 'geo_metrics' && r.vizType.echartsType !== 'bar' && (r.vizType.id === 'bubble-map' || r.vizType.id === 'flow-map')) {

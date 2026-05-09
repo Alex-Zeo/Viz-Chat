@@ -182,7 +182,30 @@ export function runDomEval(
     });
   }
 
-  // 11. axis-labels-diverse: category axis labels should not all be the same string
+  // 11. series-has-values: series[].data contains at least one non-zero numeric value
+  {
+    const seriesMatch = html.match(/["']?series["']?\s*:\s*\[/);
+    let pass = true;
+    let detail = 'Series data contains non-zero values';
+    if (seriesMatch) {
+      const seriesStart = seriesMatch.index! + seriesMatch[0].length;
+      const seriesBlock = html.slice(seriesStart, seriesStart + 8000);
+      const dataArrays = [...seriesBlock.matchAll(/["']?data["']?\s*:\s*\[([^\]]{0,2000})\]/g)];
+      if (dataArrays.length > 0) {
+        const hasNonZero = dataArrays.some(m => {
+          const nums = m[1].match(/-?\d+\.?\d*/g);
+          return nums != null && nums.some(n => parseFloat(n) !== 0);
+        });
+        if (!hasNonZero) {
+          pass = false;
+          detail = 'All series data values are zero or empty — chart appears blank';
+        }
+      }
+    }
+    checks.push({ name: 'series-has-values', pass, detail });
+  }
+
+  // 12. axis-labels-diverse: category axis labels should not all be the same string
   {
     const axisDataMatch = html.match(/["']?data["']?\s*:\s*\[([^\]]{1,2000})\]/);
     let pass = true;

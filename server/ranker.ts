@@ -70,8 +70,13 @@ const SHAPE_PROFILES: Record<string, ShapeProfile> = {
 };
 
 // ─── Table assignment (mirrors orchestrator logic) ───────────────────────
-function bestTableForViz(viz: VizType, profile: DataProfile): string {
+function bestTableForViz(viz: VizType, profile: DataProfile, query?: ParsedQuery): string {
   const available = new Set(profile.tables);
+
+  if (query?.intents.includes('trend') && available.has('time_series')) {
+    return 'time_series';
+  }
+
   const categoryPrefs: Record<string, string[]> = {
     trends:       ['time_series'],
     comparison:   ['breakdowns', 'time_series'],
@@ -157,11 +162,11 @@ export function scoreAvoidance(query: ParsedQuery, viz: VizType, profile: DataPr
 }
 
 // ─── scoreFit (shape-aware structural matching) ──────────────────────────
-export function scoreFit(data: DataProfile, viz: VizType): number {
+export function scoreFit(data: DataProfile, viz: VizType, query?: ParsedQuery): number {
   const shape = SHAPE_PROFILES[viz.id];
   if (!shape) return 0.5; // unknown viz, neutral
 
-  const table = bestTableForViz(viz, data);
+  const table = bestTableForViz(viz, data, query);
   const tableRows = getTableRowCount(table, data);
   let score = 0;
   let checks = 0;
@@ -296,12 +301,19 @@ export function rankVizTypes(
   catalog: VizType[] = VIZ_CATALOG,
   topN: number = 4
 ): VizScore[] {
-  const baseTypes = catalog.filter(v => v.base);
+  let baseTypes = catalog.filter(v => v.base);
+
+  // Narrow candidate pool for strong trend intent
+  if (query.intents.includes('trend') && data.timeRange) {
+    const trendFriendly = ['line', 'bar', 'kpi-card', 'heatmap'];
+    baseTypes = baseTypes.filter(v => trendFriendly.includes(v.id));
+  }
+
   type Candidate = { vizType: VizType; relevance: number; fit: number; avoidance: number; intentPenalty: number };
   const candidates: Candidate[] = baseTypes.map(viz => ({
     vizType: viz,
     relevance: scoreRelevance(query, viz),
-    fit: scoreFit(data, viz),
+    fit: scoreFit(data, viz, query),
     avoidance: scoreAvoidance(query, viz, data),
     intentPenalty: intentCategoryPenalty(viz, query),
   }));
