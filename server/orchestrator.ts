@@ -1,5 +1,7 @@
 import { v4 as uuid } from 'uuid';
 import { GoogleGenerativeAI } from '@google/generative-ai';
+import { execFile } from 'child_process';
+import { promisify } from 'util';
 import type { ParsedQuery, AgentSpec, EmitFn, VizType, DataProfile, DashboardDqi, ControlRoomState, WireFrame, AgentStatus } from './types.js';
 import { getCompanyBySlug, getDataProfile, getDataSlice, getKpiContext } from './db.js';
 import { rankVizTypes } from './ranker.js';
@@ -10,6 +12,8 @@ import { createToolEmitters } from './agent.js';
 import { FrameStore } from './frame-store.js';
 import { runVerifyStage } from './verify.js';
 import { publishState, getCurrentState } from './state-bus.js';
+
+const execFileAsync = promisify(execFile);
 
 let lastRunSpecs: AgentSpec[] = [];
 let lastRunFrameStore: FrameStore | null = null;
@@ -39,9 +43,28 @@ const ENTITY_KEYWORDS = [
   'inventory', 'orders', 'shipments', 'returns', 'satisfaction',
 ];
 
-// ── Gemini client ───────────────────────────────────────────────────────
-const genAI = new GoogleGenerativeAI(process.env.GEMINI_API_KEY ?? '');
-const gemini = genAI.getGenerativeModel({ model: 'gemini-2.0-flash' });
+// ── LLM client: Gemini if key present, otherwise Claude Code CLI ────────
+const GEMINI_KEY = process.env.GEMINI_API_KEY ?? '';
+const useGemini = GEMINI_KEY.length > 0;
+const genAI = useGemini ? new GoogleGenerativeAI(GEMINI_KEY) : null;
+const geminiModel = genAI?.getGenerativeModel({ model: 'gemini-2.0-flash' }) ?? null;
+
+async function llmGenerate(systemPrompt: string, userPrompt: string): Promise<string> {
+  if (geminiModel) {
+    const result = await geminiModel.generateContent({
+      contents: [{ role: 'user', parts: [{ text: userPrompt }] }],
+      systemInstruction: { role: 'model', parts: [{ text: systemPrompt }] },
+      generationConfig: { maxOutputTokens: 4096 },
+    });
+    return result.response.text();
+  }
+  const combined = `${systemPrompt}\n\n${userPrompt}`;
+  const { stdout } = await execFileAsync('claude', ['-p', combined, '--model', 'opus'], {
+    maxBuffer: 1024 * 1024,
+    timeout: 60_000,
+  });
+  return stdout;
+}
 
 // ── Format large numbers for gauge display ─────────────────────────────
 function formatGaugeValue(raw: number): { display: number; max: number } {
@@ -251,13 +274,7 @@ Goals: ${spec.goals.join('; ')}`;
 
   // Retry once on parse failure
   for (let attempt = 0; attempt < 2; attempt++) {
-    const result = await gemini.generateContent({
-      contents: [{ role: 'user', parts: [{ text: userPrompt }] }],
-      systemInstruction: { role: 'model', parts: [{ text: systemPrompt }] },
-      generationConfig: { maxOutputTokens: 4096 },
-    });
-
-    const text = result.response.text();
+    const text = await llmGenerate(systemPrompt, userPrompt);
     try {
       const clean = text.replace(/```(?:json)?\n?/g, '').replace(/\n?```$/g, '').trim();
       const rawConfig = JSON.parse(clean);
@@ -285,17 +302,17 @@ async function generateSynthesis(
     return `- ${s.vizType.name}: PQI ${best?.eval.pqi.toFixed(2) ?? 'N/A'}`;
   }).join('\n');
 
-  const result = await gemini.generateContent({
-    contents: [{ role: 'user', parts: [{ text: `You are analyzing ${companyName}'s data. The user asked: "${query}"
+  const text = await llmGenerate(
+    'You are a data analyst. Write in plain text — no markdown, no headings, no bold/italic formatting.',
+    `You are analyzing ${companyName}'s data. The user asked: "${query}"
 
 Four visualizations were built:
 ${panelSummaries}
 
-Write a concise 2-3 sentence synthesis answering the user's question based on what these visualizations would reveal. Be specific about insights, not about the charts themselves. Write in plain text — no markdown, no headings, no bold/italic formatting.` }] }],
-    generationConfig: { maxOutputTokens: 512 },
-  });
+Write a concise 2-3 sentence synthesis answering the user's question based on what these visualizations would reveal. Be specific about insights, not about the charts themselves.`
+  );
 
-  return result.response.text() || 'Analysis complete.';
+  return text || 'Analysis complete.';
 }
 
 // ── Helper: emit a text message triplet ──────────────────────────────────

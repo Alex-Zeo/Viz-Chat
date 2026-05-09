@@ -1,9 +1,14 @@
 import { GoogleGenerativeAI } from '@google/generative-ai';
+import { execFile } from 'child_process';
+import { promisify } from 'util';
 import { readFileSync } from 'fs';
 import type { PanelEval } from './types.js';
 
-const genAI = new GoogleGenerativeAI(process.env.GEMINI_API_KEY ?? '');
-const gemini = genAI.getGenerativeModel({ model: 'gemini-2.0-flash' });
+const execFileAsync = promisify(execFile);
+const GEMINI_KEY = process.env.GEMINI_API_KEY ?? '';
+const useGemini = GEMINI_KEY.length > 0;
+const genAI = useGemini ? new GoogleGenerativeAI(GEMINI_KEY) : null;
+const geminiModel = genAI?.getGenerativeModel({ model: 'gemini-2.0-flash' }) ?? null;
 
 export async function runVisionEval(
   screenshotPath: string,
@@ -11,24 +16,30 @@ export async function runVisionEval(
   vizTypeName: string,
   mechanicalScore: number
 ): Promise<PanelEval> {
-  // 1. Read screenshot file as base64
   const imageData = readFileSync(screenshotPath);
   const base64Image = imageData.toString('base64');
-
-  // 2. Build adversarial evaluation prompt
   const prompt = buildEvalPrompt(query, vizTypeName);
 
-  // 3. Call Gemini with vision
-  const result = await gemini.generateContent({
-    contents: [{ role: 'user', parts: [
-      { inlineData: { data: base64Image, mimeType: 'image/png' } },
-      { text: prompt },
-    ] }],
-    generationConfig: { maxOutputTokens: 1024 },
-  });
+  let responseText: string;
+  if (geminiModel) {
+    const result = await geminiModel.generateContent({
+      contents: [{ role: 'user', parts: [
+        { inlineData: { data: base64Image, mimeType: 'image/png' } },
+        { text: prompt },
+      ] }],
+      generationConfig: { maxOutputTokens: 1024 },
+    });
+    responseText = result.response.text();
+  } else {
+    const visionPrompt = `[Image at ${screenshotPath}]\n\n${prompt}`;
+    const { stdout } = await execFileAsync('claude', ['-p', visionPrompt, '--model', 'opus'], {
+      maxBuffer: 1024 * 1024,
+      timeout: 60_000,
+    });
+    responseText = stdout;
+  }
 
-  // 4. Parse response
-  const parsed = parseEvalResponse(result.response.text());
+  const parsed = parseEvalResponse(responseText);
 
   // 5. Calculate PQI
   const pqi = 0.25 * parsed.Q + 0.20 * parsed.D + 0.20 * parsed.F
