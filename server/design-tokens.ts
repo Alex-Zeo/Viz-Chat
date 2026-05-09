@@ -1,18 +1,18 @@
 export const COLORS = {
-  bg: '#0f172a',
-  surface: '#1e293b',
-  border: '#334155',
-  text: '#f1f5f9',
-  muted: '#94a3b8',
-  blue: '#56b4e9',
-  orange: '#e69f00',
-  green: '#009e73',
-  red: '#d55e00',
-  purple: '#cc79a7',
-  yellow: '#f0e442',
+  bg: '#06080f',
+  surface: '#0d1220',
+  border: '#1a1a2e',
+  text: '#e8edf5',
+  muted: '#5a6580',
+  blue: '#00d4ff',
+  orange: '#ffd43b',
+  green: '#00dfa2',
+  red: '#ff4f6d',
+  purple: '#a78bfa',
+  yellow: '#ffd43b',
 };
 
-export const OKABE_ITO = ['#56b4e9', '#e69f00', '#009e73', '#d55e00', '#cc79a7', '#f0e442'];
+export const OKABE_ITO = ['#00d4ff', '#00dfa2', '#a78bfa', '#ffd43b', '#ff4f6d', '#e8b341'];
 
 export const DESIGN_TOKENS_CSS = `:root {
   --bg: ${COLORS.bg};

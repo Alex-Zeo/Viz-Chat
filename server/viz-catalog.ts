@@ -183,7 +183,7 @@ export const VIZ_CATALOG: VizType[] = [
     id: 'violin',
     name: 'Violin Chart',
     category: 'distribution',
-    echartsType: 'custom',
+    echartsType: 'boxplot',
     whenToUse:
       'Use to show the full probability density of a distribution across groups, revealing bimodality and shape that box plots hide.',
     whenToAvoid:
@@ -199,7 +199,7 @@ export const VIZ_CATALOG: VizType[] = [
     id: 'density',
     name: 'Density Plot',
     category: 'distribution',
-    echartsType: 'custom',
+    echartsType: 'line',
     whenToUse:
       'Use to show the smooth probability density of continuous data, ideal for overlaying multiple distributions for comparison.',
     whenToAvoid:
@@ -532,7 +532,7 @@ export const VIZ_CATALOG: VizType[] = [
     id: 'progress',
     name: 'Progress Bar',
     category: 'gauge',
-    echartsType: 'custom',
+    echartsType: 'bar',
     whenToUse:
       'Use to show completion percentage toward a single goal in a simple, immediately understandable linear format.',
     whenToAvoid:
@@ -549,7 +549,7 @@ export const VIZ_CATALOG: VizType[] = [
     id: 'kpi-card',
     name: 'KPI Card',
     category: 'gauge',
-    echartsType: 'custom',
+    echartsType: 'gauge',
     whenToUse:
       'Use to highlight a single key metric prominently with context such as period-over-period change, trend sparkline, or target comparison.',
     whenToAvoid:
