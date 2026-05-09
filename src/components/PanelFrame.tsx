@@ -65,6 +65,7 @@ export default function PanelFrame({ agent, frames }: Props) {
 
   const bestIdx = getBestIdx(frames);
   const [selectedIdx, setSelectedIdx] = useState<number | null>(null);
+  const [showCode, setShowCode] = useState(false);
 
   useEffect(() => {
     if (!isComplete) setSelectedIdx(null);
@@ -95,17 +96,23 @@ export default function PanelFrame({ agent, frames }: Props) {
         <>
           <div className="panel-chart-area">
             {displayFrame?.echartsOption ? (
-              <ReactECharts
-                key={`${displayIdx}-${echartsTheme}`}
-                option={{
-                  backgroundColor: 'transparent',
-                  ...trimChartText(stripFunctionStrings(displayFrame.echartsOption)),
-                }}
-                notMerge={true}
-                style={{ height: '100%', width: '100%' }}
-                opts={{ renderer: 'canvas' }}
-                theme={echartsTheme}
-              />
+              showCode ? (
+                <pre className="panel-code-view">
+                  {JSON.stringify(displayFrame.echartsOption, null, 2)}
+                </pre>
+              ) : (
+                <ReactECharts
+                  key={`${displayIdx}-${echartsTheme}`}
+                  option={{
+                    backgroundColor: 'transparent',
+                    ...trimChartText(stripFunctionStrings(displayFrame.echartsOption)),
+                  }}
+                  notMerge={true}
+                  style={{ height: '100%', width: '100%' }}
+                  opts={{ renderer: 'canvas' }}
+                  theme={echartsTheme}
+                />
+              )
             ) : (
               <div className="panel-empty-content">
                 <div className="shimmer" />
@@ -127,6 +134,16 @@ export default function PanelFrame({ agent, frames }: Props) {
                 </button>
               ))}
             </div>
+
+            {displayFrame?.echartsOption && (
+              <button
+                className={`code-toggle${showCode ? ' active' : ''}`}
+                onClick={() => setShowCode(v => !v)}
+                title={showCode ? 'Show chart' : 'Show config'}
+              >
+                {showCode ? '{}' : '</>'}
+              </button>
+            )}
 
             <div className={`panel-status ${isComplete ? (agent?.status === 'failed' ? 'failed' : 'complete') : 'building'}`}>
               {isBuilding && <span className="iteration-dot" />}

@@ -196,6 +196,15 @@ function seedOlist() {
     sm.set(o.order_status, (sm.get(o.order_status) ?? 0) + 1);
   }
 
+  // Drop sparse tail periods (dataset truncation artifacts)
+  for (const [p, m] of byPeriod) {
+    if (m.orders < 50) byPeriod.delete(p);
+  }
+  for (const [key] of bySegPeriod) {
+    const p = key.substring(key.indexOf('|') + 1);
+    if (!byPeriod.has(p)) bySegPeriod.delete(key);
+  }
+
   db.transaction(() => {
     for (const [p, m] of byPeriod) {
       stmt.ts.run(CID_OLIST, 'revenue', null, p, round2(m.revenue), null, 'BRL');

@@ -338,6 +338,49 @@ html, body, #root {
   position: relative;
 }
 
+/* Code/chart toggle button */
+.code-toggle {
+  appearance: none;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--muted);
+  font-size: 10px;
+  font-family: 'JetBrains Mono', 'Fira Code', monospace;
+  padding: 2px 6px;
+  height: 20px;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: all 0.15s ease;
+}
+
+.code-toggle:hover {
+  border-color: var(--blue);
+  color: var(--text);
+}
+
+.code-toggle.active {
+  background: var(--blue);
+  border-color: var(--blue);
+  color: var(--bg);
+  font-weight: 700;
+}
+
+/* Code view inside panel */
+.panel-code-view {
+  height: 100%;
+  margin: 0;
+  padding: 8px 10px;
+  overflow: auto;
+  font-family: 'JetBrains Mono', 'Fira Code', monospace;
+  font-size: 10px;
+  line-height: 1.5;
+  color: var(--text);
+  background: var(--bg);
+  white-space: pre;
+  tab-size: 2;
+}
+
 /* Panel status (right side of control bar) */
 .panel-status {
   display: flex;

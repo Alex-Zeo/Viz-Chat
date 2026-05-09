@@ -23,7 +23,7 @@ const ENTITY_KEYWORDS = ['revenue', 'customers', 'conversion', 'growth'];
 const entities = ENTITY_KEYWORDS.filter(kw => lower.includes(kw));
 const parsed: ParsedQuery = { intents, entities, rawQuery: query };
 
-const company = getCompanyBySlug('velocity-growth')!;
+const company = getCompanyBySlug('olist')!;
 const profile = getDataProfile(company.id);
 const ranked = rankVizTypes(parsed, profile, VIZ_CATALOG, 4);
 

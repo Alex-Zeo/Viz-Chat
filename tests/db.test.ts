@@ -36,10 +36,9 @@ const EXPECTED_INDEXES = [
 ];
 
 const EXPECTED_SLUGS = [
-  'meridian-capital',
-  'velocity-growth',
-  'neuralforge-labs',
-  'cloudpulse-systems',
+  'olist',
+  'skypulse',
+  'globaltrade',
 ];
 
 describe('demo.db — schema and seed data', () => {
@@ -78,12 +77,12 @@ describe('demo.db — schema and seed data', () => {
     }
   });
 
-  it('4 companies with correct slugs', () => {
+  it('3 companies with correct slugs', () => {
     const rows = db
       .prepare(`SELECT slug FROM companies ORDER BY slug`)
       .all() as Array<{ slug: string }>;
     const slugs = rows.map((r) => r.slug);
-    expect(slugs).toHaveLength(4);
+    expect(slugs).toHaveLength(3);
     for (const s of EXPECTED_SLUGS) {
       expect(slugs, `slug ${s} should exist`).toContain(s);
     }
@@ -116,7 +115,7 @@ describe('demo.db — schema and seed data', () => {
     const companies = db
       .prepare(`SELECT id, slug FROM companies`)
       .all() as Array<{ id: number; slug: string }>;
-    expect(companies).toHaveLength(4);
+    expect(companies).toHaveLength(3);
 
     for (const company of companies) {
       for (const table of dataTables) {
@@ -163,7 +162,7 @@ describe('demo.db — schema and seed data', () => {
 describe('DB Access Layer', () => {
   it('getCompanies() returns all 4 companies', () => {
     const companies = getCompanies();
-    expect(companies).toHaveLength(4);
+    expect(companies).toHaveLength(3);
     const slugs = companies.map((c) => c.slug);
     for (const s of EXPECTED_SLUGS) {
       expect(slugs, `slug ${s} should exist`).toContain(s);
@@ -171,9 +170,9 @@ describe('DB Access Layer', () => {
   });
 
   it('getCompanyBySlug() returns correct company', () => {
-    const company = getCompanyBySlug('meridian-capital');
+    const company = getCompanyBySlug('olist');
     expect(company).toBeDefined();
-    expect(company!.name).toBe('Meridian Capital');
+    expect(company!.name).toBe('Olist E-Commerce');
     expect(company!.id).toBe(1);
   });
 

@@ -71,7 +71,7 @@ export async function agentHandler(req: Request, res: Response): Promise<void> {
   const query = userMessage?.content ?? 'Show me key metrics';
 
   // Company slug from state or default
-  const companySlug = (state.company as string) ?? 'meridian-capital';
+  const companySlug = (state.company as string) ?? 'olist';
 
   // Thread and run IDs: use from body if provided, otherwise generate
   const threadId = (body.threadId as string) ?? uuid();

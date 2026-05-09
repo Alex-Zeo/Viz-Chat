@@ -36,10 +36,9 @@ function mockFrame(iteration: number, pqi: number): Frame {
 describe('Integration: Full Pipeline (no Chrome)', () => {
   // Test all 4 companies
   const companies = [
-    { slug: 'meridian-capital', query: mockQuery(['trend', 'risk'], ['revenue', 'churn', 'Q1']) },
-    { slug: 'velocity-growth', query: mockQuery(['flow', 'comparison'], ['channels', 'conversions']) },
-    { slug: 'neuralforge-labs', query: mockQuery(['performance', 'trend'], ['models', 'accuracy']) },
-    { slug: 'cloudpulse-systems', query: mockQuery(['risk', 'performance'], ['SLA', 'latency']) },
+    { slug: 'olist', query: mockQuery(['trend', 'flow'], ['revenue', 'orders', 'delivery']) },
+    { slug: 'skypulse', query: mockQuery(['performance', 'comparison'], ['flights', 'delays', 'cancellations']) },
+    { slug: 'globaltrade', query: mockQuery(['risk', 'trend'], ['tariffs', 'markets', 'currencies']) },
   ];
 
   companies.forEach(({ slug, query }) => {
@@ -125,7 +124,7 @@ describe('Integration: Full Pipeline (no Chrome)', () => {
 
   describe('DOM eval on buildAgentHTML output', () => {
     it('agent HTML template passes basic DOM checks', () => {
-      const html = buildAgentHTML({ title: 'Q1 Revenue Trends for Meridian Capital' });
+      const html = buildAgentHTML({ title: 'Revenue Trends for Olist E-Commerce' });
       const result = runDomEval(html);
 
       // Agent HTML should have design tokens, ECharts, Inter font
@@ -148,7 +147,7 @@ describe('Integration: Full Pipeline (no Chrome)', () => {
       const { runOrchestrator } = await import('../server/orchestrator.js');
 
       try {
-        await runOrchestrator('Where are we bleeding margin?', 'meridian-capital', emit, 'thread-test', 'run-test');
+        await runOrchestrator('Where are we bleeding margin?', 'olist', emit, 'thread-test', 'run-test');
       } catch {
         // Expected: stages 5-7 need Chrome/Claude
       }

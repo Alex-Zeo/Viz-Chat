@@ -43,7 +43,7 @@
   },
   "testFixture": {
     "query": "Show me revenue trends, customer segmentation, conversion funnel, and regional performance",
-    "companySlug": "velocity-growth"
+    "companySlug": "olist"
   },
   "ratchetLog": {
     "iter0_baseline": { "avgPqi": 0.889, "maxPqi": 0.911 },

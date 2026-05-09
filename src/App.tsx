@@ -81,7 +81,7 @@ function ControlRoomApp() {
           hitEscapeToClose={false}
           labels={{
             title: 'Control Room',
-            initial: 'Ask me to analyze a company. Example: "Show me revenue trends and churn for meridian-capital"',
+            initial: 'Ask me to analyze a company. Example: "Show me revenue trends for olist"',
           }}
           instructions={`You are the Control Room orchestrator. When the user asks about a company's data,
 start the control_room agent to generate visualizations. The agent will probe the data,
