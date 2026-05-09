@@ -626,8 +626,7 @@ export async function runOrchestrator(
 
   const toolEmitters = createToolEmitters(emit);
 
-  // Run agents in batches of 2 to avoid overwhelming claude CLI
-  const BATCH_SIZE = useGemini ? 4 : 2;
+  const BATCH_SIZE = useGemini ? 4 : 1;
   const results: (Awaited<ReturnType<typeof runRalphLoop>> | null)[] = [];
   for (let i = 0; i < specs.length; i += BATCH_SIZE) {
     const batch = specs.slice(i, i + BATCH_SIZE);
