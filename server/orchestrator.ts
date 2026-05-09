@@ -626,15 +626,22 @@ export async function runOrchestrator(
 
   const toolEmitters = createToolEmitters(emit);
 
-  const results = await Promise.all(
-    specs.map(spec =>
-      runRalphLoop(spec, frameStore, emit, (s, fixes, prev) => generateEChartsConfig(s, fixes, prev), updateAgentState, pushFrame, toolEmitters)
-        .catch(err => {
-          emitText(emit, `${spec.agentId} failed: ${(err as Error).message}`);
-          return null;
-        })
-    )
-  );
+  // Run agents in batches of 2 to avoid overwhelming claude CLI
+  const BATCH_SIZE = useGemini ? 4 : 2;
+  const results: (Awaited<ReturnType<typeof runRalphLoop>> | null)[] = [];
+  for (let i = 0; i < specs.length; i += BATCH_SIZE) {
+    const batch = specs.slice(i, i + BATCH_SIZE);
+    const batchResults = await Promise.all(
+      batch.map(spec =>
+        runRalphLoop(spec, frameStore, emit, (s, fixes, prev) => generateEChartsConfig(s, fixes, prev), updateAgentState, pushFrame, toolEmitters)
+          .catch(err => {
+            emitText(emit, `${spec.agentId} failed: ${(err as Error).message}`);
+            return null;
+          })
+      )
+    );
+    results.push(...batchResults);
+  }
 
   emit({ type: 'STEP_FINISHED', stepName: 'build' });
 

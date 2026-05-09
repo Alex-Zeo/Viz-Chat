@@ -8,7 +8,7 @@ function claudeCli(prompt: string): Promise<string> {
     const chunks: Buffer[] = [];
     const child = spawn('claude', ['-p', '--dangerously-skip-permissions', '--effort', 'max', '--model', 'claude-opus-4-6'], {
       stdio: ['pipe', 'pipe', 'pipe'],
-      timeout: 120_000,
+      timeout: 300_000,
     });
     child.stdout.on('data', (d: Buffer) => chunks.push(d));
     child.stderr.on('data', () => {});
