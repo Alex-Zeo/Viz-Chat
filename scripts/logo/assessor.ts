@@ -3,7 +3,7 @@ import type { LqiScores } from './types.js';
 import { ASSESSMENT_PROMPT } from './prompts.js';
 
 const OPENROUTER_URL = 'https://openrouter.ai/api/v1/chat/completions';
-const ASSESSOR_MODEL = 'anthropic/claude-sonnet-4-20250514';
+const ASSESSOR_MODEL = 'anthropic/claude-sonnet-4';
 
 export async function assessLogo(apiKey: string, imagePath: string): Promise<LqiScores> {
   const imageData = readFileSync(imagePath).toString('base64');
