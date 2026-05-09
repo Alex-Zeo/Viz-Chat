@@ -8,3 +8,5 @@ data/demo.db-wal
 screenshots/
 .chrome-profile/
 .env
+assets/logo/candidates/
+ratchet-logs/
