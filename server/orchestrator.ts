@@ -501,9 +501,23 @@ export async function runOrchestrator(
   emit({ type: 'STEP_STARTED', stepName: 'assign' });
   const kpiContext = profile.tables.includes('time_series') ? getKpiContext(company.id) : [];
 
+  // Map query entities to time_series metric names for filtering
+  const ENTITY_METRIC_MAP: Record<string, string> = {
+    revenue: 'revenue', sales: 'revenue', orders: 'order_count',
+    delivery: 'avg_delivery_days', 'order value': 'avg_order_value',
+    review: 'avg_review_score', reviews: 'avg_review_score',
+  };
+  const matchedMetric = parsed.entities
+    .map(e => ENTITY_METRIC_MAP[e.toLowerCase()])
+    .find(Boolean);
+
   const specs: AgentSpec[] = ranked.map((r, i) => {
     const table = selectTableForViz(r.vizType, profile, parsed);
-    let dataSlice = getDataSlice(company.id, table) as unknown as Record<string, unknown>;
+    const filters: Record<string, string> = {};
+    if (table === 'time_series' && matchedMetric) {
+      filters.metric = matchedMetric;
+    }
+    let dataSlice = getDataSlice(company.id, table, Object.keys(filters).length > 0 ? filters : undefined) as unknown as Record<string, unknown>;
 
     if (table === 'geo_metrics' && r.vizType.echartsType !== 'bar' && (r.vizType.id === 'bubble-map' || r.vizType.id === 'flow-map')) {
       dataSlice = transformGeoForMap(dataSlice as unknown as Array<Record<string, unknown>>);
