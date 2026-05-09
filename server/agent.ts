@@ -22,7 +22,6 @@ export function createEmitter(encoder: EventEncoder, res: Response): EmitFn {
 export interface ToolEmitters {
   emitToolStart: (toolCallId: string, toolName: string) => void;
   emitToolArgs: (toolCallId: string, args: Record<string, unknown>) => void;
-  emitToolChunk: (toolCallId: string, delta: string) => void;
   emitToolEnd: (toolCallId: string) => void;
   emitToolResult: (toolCallId: string, messageId: string, content: string) => void;
 }
@@ -34,9 +33,6 @@ export function createToolEmitters(emit: EmitFn): ToolEmitters {
     },
     emitToolArgs(toolCallId, args) {
       emit({ type: 'TOOL_CALL_ARGS', toolCallId, delta: JSON.stringify(args) });
-    },
-    emitToolChunk(toolCallId, delta) {
-      emit({ type: 'TOOL_CALL_CHUNK', toolCallId, delta });
     },
     emitToolEnd(toolCallId) {
       emit({ type: 'TOOL_CALL_END', toolCallId });
