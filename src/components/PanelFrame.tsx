@@ -1,7 +1,7 @@
 import { useState, useEffect } from 'react';
 import ReactECharts from 'echarts-for-react';
 import type { AgentStatus, WireFrame } from '../../server/types';
-import { useEChartsTheme, useThemePalette } from '../hooks/useTheme';
+import { useEChartsTheme } from '../hooks/useTheme';
 
 interface Props {
   agent: AgentStatus | null;
@@ -31,32 +31,6 @@ function stripFunctionStrings(obj: any): any {
   return obj;
 }
 
-function recolorOption(opt: any, palette: string[]): any {
-  const o = { ...opt, color: palette };
-
-  if (o.visualMap) {
-    const remap = (vm: any) => ({
-      ...vm,
-      inRange: { ...vm.inRange, color: [palette[palette.length - 1] + '22', palette[0]] },
-    });
-    o.visualMap = Array.isArray(o.visualMap) ? o.visualMap.map(remap) : remap(o.visualMap);
-  }
-
-  if (o.series) {
-    o.series = (Array.isArray(o.series) ? o.series : [o.series]).map((s: any, i: number) => {
-      const c = palette[i % palette.length];
-      const patched = { ...s };
-      if (patched.itemStyle?.color) patched.itemStyle = { ...patched.itemStyle, color: c };
-      if (patched.itemStyle?.borderColor) patched.itemStyle = { ...patched.itemStyle, borderColor: c };
-      if (patched.lineStyle?.color) patched.lineStyle = { ...patched.lineStyle, color: c };
-      if (patched.areaStyle?.color) patched.areaStyle = { ...patched.areaStyle, color: c + '33' };
-      return patched;
-    });
-  }
-
-  return o;
-}
-
 function trimChartText(opt: any): any {
   const o = { ...opt };
   if (o.title) {
@@ -81,7 +55,6 @@ function trimChartText(opt: any): any {
 
 export default function PanelFrame({ agent, frames }: Props) {
   const echartsTheme = useEChartsTheme();
-  const palette = useThemePalette();
   const isComplete =
     agent?.status === 'converged' || agent?.status === 'failed';
   const isBuilding =
@@ -124,10 +97,10 @@ export default function PanelFrame({ agent, frames }: Props) {
             {displayFrame?.echartsOption ? (
               <ReactECharts
                 key={`${displayIdx}-${echartsTheme}`}
-                option={recolorOption(
-                  { backgroundColor: 'transparent', ...trimChartText(stripFunctionStrings(displayFrame.echartsOption)) },
-                  palette,
-                )}
+                option={{
+                  backgroundColor: 'transparent',
+                  ...trimChartText(stripFunctionStrings(displayFrame.echartsOption)),
+                }}
                 notMerge={true}
                 style={{ height: '100%', width: '100%' }}
                 opts={{ renderer: 'canvas' }}
