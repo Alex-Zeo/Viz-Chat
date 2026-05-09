@@ -251,11 +251,7 @@ export async function runRalphLoop(
   }
 }
 
-function emitMessage(emit: EmitFn, text: string, toolEmitters?: ToolEmitters, agentId?: string): void {
-  if (toolEmitters && agentId) {
-    toolEmitters.emitToolChunk(agentId, text + '\n');
-    return;
-  }
+function emitMessage(emit: EmitFn, text: string, _toolEmitters?: ToolEmitters, _agentId?: string): void {
   const messageId = uuid();
   emit({ type: 'TEXT_MESSAGE_START', messageId, role: 'assistant' });
   emit({ type: 'TEXT_MESSAGE_CONTENT', messageId, delta: text });

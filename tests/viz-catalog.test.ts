@@ -15,6 +15,7 @@ const EXPECTED_CATEGORIES = [
   'flow',
   'heatmap',
   'gauge',
+  'geographic',
   'geo',
 ];
 
@@ -38,18 +39,35 @@ describe('VIZ_CATALOG — catalog integrity', () => {
       expect(v.whenToUse, `${v.id} missing whenToUse`).toBeTruthy();
       expect(v.whenToAvoid, `${v.id} missing whenToAvoid`).toBeTruthy();
       expect(v.dataRequirements, `${v.id} missing dataRequirements`).toBeDefined();
+      expect(typeof v.base, `${v.id} missing base field`).toBe('boolean');
     }
   });
 
-  it('has exactly 9 categories with 4 types each', () => {
+  it('has exactly 12 base types', () => {
+    const bases = VIZ_CATALOG.filter(v => v.base);
+    expect(bases).toHaveLength(12);
+  });
+
+  it('promotesTo references only valid viz IDs', () => {
+    const allIds = new Set(VIZ_CATALOG.map(v => v.id));
+    for (const v of VIZ_CATALOG) {
+      if (v.promotesTo) {
+        for (const target of v.promotesTo) {
+          expect(allIds.has(target), `${v.id} promotesTo "${target}" which does not exist`).toBe(true);
+        }
+      }
+    }
+  });
+
+  it('has exactly 10 categories totaling 36 types', () => {
     const byCat = new Map<string, number>();
     for (const v of VIZ_CATALOG) {
       byCat.set(v.category, (byCat.get(v.category) ?? 0) + 1);
     }
-    expect(byCat.size).toBe(9);
-    for (const [cat, count] of byCat) {
-      expect(count, `category "${cat}" should have 4 entries`).toBe(4);
-    }
+    expect(byCat.size).toBe(10);
+    let total = 0;
+    for (const [, count] of byCat) total += count;
+    expect(total).toBe(36);
   });
 
   it('every category matches one of the 9 expected categories', () => {
@@ -126,7 +144,7 @@ describe('getVizById()', () => {
     expect(viz).toBeUndefined();
   });
 
-  it('returns correct type for each of the 9 category representatives', () => {
+  it('returns correct type for each category representative', () => {
     const representatives: Record<string, string> = {
       'stacked-area': 'trends',
       'grouped-bar': 'comparison',
@@ -136,7 +154,8 @@ describe('getVizById()', () => {
       sankey: 'flow',
       heatmap: 'heatmap',
       gauge: 'gauge',
-      choropleth: 'geo',
+      choropleth: 'geographic',
+      'bubble-map': 'geo',
     };
     for (const [id, expectedCat] of Object.entries(representatives)) {
       const viz = getVizById(id);
@@ -147,13 +166,13 @@ describe('getVizById()', () => {
 });
 
 describe('getVizByCategory()', () => {
-  it('returns exactly 4 types for each known category', () => {
+  it('returns entries for each known category', () => {
     for (const cat of EXPECTED_CATEGORIES) {
       const results = getVizByCategory(cat);
       expect(
-        results,
-        `getVizByCategory("${cat}") should return 4 entries`
-      ).toHaveLength(4);
+        results.length,
+        `getVizByCategory("${cat}") should return at least 1 entry`
+      ).toBeGreaterThanOrEqual(1);
     }
   });
 
@@ -173,12 +192,12 @@ describe('getVizByCategory()', () => {
 });
 
 describe('getCategories()', () => {
-  it('returns exactly 9 categories', () => {
+  it('returns exactly 10 categories', () => {
     const cats = getCategories();
-    expect(cats).toHaveLength(9);
+    expect(cats).toHaveLength(10);
   });
 
-  it('includes all 9 expected category names', () => {
+  it('includes all expected category names', () => {
     const cats = getCategories();
     for (const expected of EXPECTED_CATEGORIES) {
       expect(cats, `categories should include "${expected}"`).toContain(expected);
