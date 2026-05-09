@@ -257,7 +257,7 @@ export async function runRalphLoop(
         pushFrame(agentId, frame);
 
         const domDiag = buildDiagnostics(agentId, iteration, eval_, domResult.fixes, previousFixes, wasStagnant);
-        emit({ type: 'ITERATION_DIAGNOSTICS', ...domDiag });
+        emit({ type: 'CUSTOM', name: 'iteration_diagnostics', value: domDiag });
 
         await updateFooter(conn, iteration, MAX_ITERATIONS, eval_.pqi, eval_.pillars, 'building', domResult.fixes[0]);
 
@@ -319,7 +319,7 @@ export async function runRalphLoop(
       pushFrame(agentId, frame);
 
       const visionDiag = buildDiagnostics(agentId, iteration, eval_, eval_.fixes, previousFixes, wasStagnant);
-      emit({ type: 'ITERATION_DIAGNOSTICS', ...visionDiag });
+      emit({ type: 'CUSTOM', name: 'iteration_diagnostics', value: visionDiag });
 
       await updateFooter(conn, iteration, MAX_ITERATIONS, eval_.pqi, eval_.pillars, 'building', eval_.fixes[0]);
 
