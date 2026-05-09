@@ -1,3 +1,4 @@
+import { useState, useEffect } from 'react';
 import { CopilotKit } from '@copilotkit/react-core';
 import { CopilotSidebar } from '@copilotkit/react-ui';
 import '@copilotkit/react-ui/styles.css';
@@ -8,8 +9,23 @@ import RunHistory from './components/RunHistory';
 import { useControlRoom } from './hooks/useControlRoom';
 import { controlRoomCatalog } from './a2ui/echarts-catalog';
 
+type Theme = 'deep-space' | 'obsidian' | 'phosphor';
+const THEMES: { id: Theme; label: string; accent: string }[] = [
+  { id: 'deep-space', label: 'Deep Space', accent: '#00d4ff' },
+  { id: 'obsidian', label: 'Obsidian', accent: '#e8b341' },
+  { id: 'phosphor', label: 'Phosphor', accent: '#00ff87' },
+];
+
 function ControlRoomApp() {
   const { state, liveState, setCompany, runs, activeRunId, selectRun } = useControlRoom();
+  const [theme, setTheme] = useState<Theme>(() =>
+    (localStorage.getItem('control-room-theme') as Theme) || 'deep-space'
+  );
+
+  useEffect(() => {
+    document.documentElement.dataset.theme = theme;
+    localStorage.setItem('control-room-theme', theme);
+  }, [theme]);
 
   return (
     <div className="app-layout">
@@ -26,6 +42,17 @@ function ControlRoomApp() {
           )}
           <div className="stage-badge" data-stage={state.stage}>
             {state.stage}
+          </div>
+          <div className="theme-toggle">
+            {THEMES.map(t => (
+              <button
+                key={t.id}
+                className={`theme-dot${theme === t.id ? ' active' : ''}`}
+                style={{ '--dot-color': t.accent } as React.CSSProperties}
+                onClick={() => setTheme(t.id)}
+                title={t.label}
+              />
+            ))}
           </div>
         </div>
         <CompositorGrid state={state} />
