@@ -1,704 +1,733 @@
 import Database from 'better-sqlite3';
-import { readFileSync, existsSync, unlinkSync } from 'fs';
+import { readFileSync, createReadStream, existsSync, unlinkSync } from 'fs';
 import { join, dirname } from 'path';
 import { fileURLToPath } from 'url';
+import { parse } from 'csv-parse/sync';
+import { createInterface } from 'readline';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const DB_PATH = join(__dirname, 'demo.db');
-const SCHEMA_PATH = join(__dirname, 'schema.sql');
+const RAW = join(__dirname, 'raw');
 
-// -- Deterministic PRNG (mulberry32) -----------------------------------------
-function mulberry32(seed: number) {
-  return function () {
-    seed |= 0;
-    seed = (seed + 0x6d2b79f5) | 0;
-    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
-    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
+// Clean slate
+for (const suffix of ['', '-wal', '-shm']) {
+  const f = DB_PATH + suffix;
+  if (existsSync(f)) unlinkSync(f);
 }
-
-const rng = mulberry32(0xdeadbeef);
-
-function rand(min: number, max: number) {
-  return min + rng() * (max - min);
-}
-
-function randInt(min: number, max: number) {
-  return Math.floor(rand(min, max + 1));
-}
-
-function jitter(base: number, pct = 0.08) {
-  return base * (1 + (rng() - 0.5) * 2 * pct);
-}
-
-// -- Date helpers -------------------------------------------------------------
-const MONTHS = [
-  '2025-01', '2025-02', '2025-03', '2025-04',
-  '2025-05', '2025-06', '2025-07', '2025-08',
-  '2025-09', '2025-10', '2025-11', '2025-12',
-];
-
-// Grow a value over 12 months with seasonal + random noise
-function growSeries(
-  start: number,
-  growth: number,
-  noise: number,
-): number[] {
-  const out: number[] = [];
-  let v = start;
-  for (let i = 0; i < 12; i++) {
-    const seasonal = 1 + 0.04 * Math.sin((Math.PI * i) / 6);
-    v *= 1 + growth + (rng() - 0.5) * noise;
-    out.push(v * seasonal);
-  }
-  return out;
-}
-
-// -- Companies ----------------------------------------------------------------
-interface CompanyDef {
-  slug: string;
-  name: string;
-  sector: string;
-  tagline: string;
-}
-
-const COMPANIES: CompanyDef[] = [
-  { slug: 'meridian-capital',    name: 'Meridian Capital',    sector: 'Finance',         tagline: 'Enterprise wealth management' },
-  { slug: 'velocity-growth',     name: 'Velocity Growth',     sector: 'Sales/Marketing', tagline: 'Growth-stage SaaS marketing' },
-  { slug: 'neuralforge-labs',    name: 'NeuralForge Labs',    sector: 'Data Science',    tagline: 'ML model development platform' },
-  { slug: 'cloudpulse-systems',  name: 'CloudPulse Systems',  sector: 'Product/Ops',     tagline: 'Cloud infrastructure monitoring' },
-];
-
-// -- Setup --------------------------------------------------------------------
-if (existsSync(DB_PATH)) unlinkSync(DB_PATH);
 
 const db = new Database(DB_PATH);
 db.pragma('journal_mode = WAL');
-const schema = readFileSync(SCHEMA_PATH, 'utf8');
-db.exec(schema);
+db.exec(readFileSync(join(__dirname, 'schema.sql'), 'utf-8'));
 
-// -- Insert helpers -----------------------------------------------------------
-const insertCompany = db.prepare(
-  'INSERT INTO companies (slug, name, sector, tagline) VALUES (?, ?, ?, ?)'
-);
-const insertTs = db.prepare(
-  'INSERT INTO time_series (company_id, metric, segment, period, value, target, unit) VALUES (?, ?, ?, ?, ?, ?, ?)'
-);
-const insertBd = db.prepare(
-  'INSERT INTO breakdowns (company_id, dimension, category, parent, value, period) VALUES (?, ?, ?, ?, ?, ?)'
-);
-const insertFl = db.prepare(
-  'INSERT INTO flows (company_id, flow_type, source, target, value, period) VALUES (?, ?, ?, ?, ?, ?)'
-);
-const insertEn = db.prepare(
-  'INSERT INTO entities (company_id, entity_type, name, attributes) VALUES (?, ?, ?, ?)'
-);
-const insertDi = db.prepare(
-  'INSERT INTO distributions (company_id, metric, segment, value) VALUES (?, ?, ?, ?)'
-);
-const insertEv = db.prepare(
-  'INSERT INTO events (company_id, event_type, name, started_at, ended_at, status, severity, metadata) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
-);
-const insertGm = db.prepare(
-  'INSERT INTO geo_metrics (company_id, region, metric, value, period) VALUES (?, ?, ?, ?, ?)'
-);
+const stmt = {
+  company: db.prepare('INSERT INTO companies (slug, name, sector, tagline) VALUES (?, ?, ?, ?)'),
+  ts: db.prepare('INSERT INTO time_series (company_id, metric, segment, period, value, target, unit) VALUES (?, ?, ?, ?, ?, ?, ?)'),
+  bd: db.prepare('INSERT INTO breakdowns (company_id, dimension, category, parent, value, period) VALUES (?, ?, ?, ?, ?, ?)'),
+  fl: db.prepare('INSERT INTO flows (company_id, flow_type, source, target, value, period) VALUES (?, ?, ?, ?, ?, ?)'),
+  en: db.prepare('INSERT INTO entities (company_id, entity_type, name, attributes) VALUES (?, ?, ?, ?)'),
+  di: db.prepare('INSERT INTO distributions (company_id, metric, segment, value) VALUES (?, ?, ?, ?)'),
+  ev: db.prepare('INSERT INTO events (company_id, event_type, name, started_at, ended_at, status, severity, metadata) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'),
+  gm: db.prepare('INSERT INTO geo_metrics (company_id, region, metric, value, period) VALUES (?, ?, ?, ?, ?)'),
+};
 
-// -- Per-company seed helpers -------------------------------------------------
+function loadCsv(subdir: string, filename: string): Record<string, string>[] {
+  return parse(readFileSync(join(RAW, subdir, filename)), {
+    columns: true,
+    skip_empty_lines: true,
+    relax_column_count: true,
+    trim: true,
+  });
+}
 
-function seedTimeSeries(
-  companyId: number,
-  metrics: Array<{
-    name: string;
-    start: number;
-    growth: number;
-    noise: number;
-    unit: string;
-    segments?: string[];
-  }>,
-): number {
-  let count = 0;
-  for (const m of metrics) {
-    const allSegments: Array<string | null> = m.segments
-      ? [null, ...m.segments]
-      : [null];
-    for (const seg of allSegments) {
-      const startAdj = seg ? m.start * (0.2 + rng() * 0.5) : m.start;
-      const series = growSeries(startAdj, m.growth, m.noise);
-      for (let i = 0; i < 12; i++) {
-        const value = series[i];
-        const target = value * (1 + rand(0.02, 0.12));
-        insertTs.run(companyId, m.name, seg, MONTHS[i], value, target, m.unit);
-        count++;
+function period(dateStr: string): string {
+  return dateStr.substring(0, 7);
+}
+
+function round2(n: number): number {
+  return Math.round(n * 100) / 100;
+}
+
+function topN<T>(map: Map<T, number>, n: number): [T, number][] {
+  return [...map.entries()].sort((a, b) => b[1] - a[1]).slice(0, n);
+}
+
+// ─── Companies ──────────────────────────────────────────
+const CID_OLIST = Number(stmt.company.run(
+  'olist', 'Olist E-Commerce', 'Sales & Marketing',
+  'Brazilian marketplace analytics from 100K+ real orders (2016-2018)'
+).lastInsertRowid);
+
+const CID_FLIGHTS = Number(stmt.company.run(
+  'skypulse', 'SkyPulse Analytics', 'Product & Operations',
+  'US aviation operations intelligence from 5.8M flights (2015)'
+).lastInsertRowid);
+
+const CID_TRADE = Number(stmt.company.run(
+  'globaltrade', 'GlobalTrade Insights', 'Finance',
+  'Trade war impact across tariffs, equities & currencies (2018-present)'
+).lastInsertRowid);
+
+console.log('Companies: Olist=' + CID_OLIST + ', SkyPulse=' + CID_FLIGHTS + ', GlobalTrade=' + CID_TRADE);
+
+// ═══════════════════════════════════════════════════════════
+//  OLIST E-COMMERCE
+// ═══════════════════════════════════════════════════════════
+function seedOlist() {
+  console.log('Seeding Olist...');
+  const orders = loadCsv('olist', 'olist_orders_dataset.csv');
+  const items = loadCsv('olist', 'olist_order_items_dataset.csv');
+  const payments = loadCsv('olist', 'olist_order_payments_dataset.csv');
+  const reviews = loadCsv('olist', 'olist_order_reviews_dataset.csv');
+  const customers = loadCsv('olist', 'olist_customers_dataset.csv');
+  const products = loadCsv('olist', 'olist_products_dataset.csv');
+  const sellers = loadCsv('olist', 'olist_sellers_dataset.csv');
+
+  const custState = new Map(customers.map(c => [c.customer_id, c.customer_state]));
+  const prodCat = new Map(products.map(p => [p.product_id, p.product_category_name || 'other']));
+  const sellerMap = new Map(sellers.map(s => [s.seller_id, { city: s.seller_city, state: s.seller_state }]));
+  const reviewMap = new Map(reviews.map(r => [r.order_id, Number(r.review_score)]));
+
+  const itemsByOrder = new Map<string, typeof items>();
+  for (const i of items) {
+    const list = itemsByOrder.get(i.order_id) ?? [];
+    list.push(i);
+    itemsByOrder.set(i.order_id, list);
+  }
+
+  const paysByOrder = new Map<string, typeof payments>();
+  for (const p of payments) {
+    const list = paysByOrder.get(p.order_id) ?? [];
+    list.push(p);
+    paysByOrder.set(p.order_id, list);
+  }
+
+  interface Monthly { revenue: number; orders: number; reviewSum: number; reviewN: number; delaySum: number; delayN: number }
+  const zero = (): Monthly => ({ revenue: 0, orders: 0, reviewSum: 0, reviewN: 0, delaySum: 0, delayN: 0 });
+
+  const byPeriod = new Map<string, Monthly>();
+  const bySegPeriod = new Map<string, Monthly>();
+
+  function acc(map: Map<string, Monthly>, key: string): Monthly {
+    if (!map.has(key)) map.set(key, zero());
+    return map.get(key)!;
+  }
+
+  const catRevenue = new Map<string, number>();
+  const payTypeRevenue = new Map<string, number>();
+  const stateRevenue = new Map<string, number>();
+  const statusByPeriod = new Map<string, Map<string, number>>();
+  const sellerRev = new Map<string, number>();
+  const geoData = new Map<string, number>();
+  const reviewDist = [0, 0, 0, 0, 0];
+  const deliveryDays: number[] = [];
+  const orderValues: number[] = [];
+  const eventBuf: Parameters<typeof stmt.ev.run>[] = [];
+
+  for (const o of orders) {
+    if (!o.order_purchase_timestamp) continue;
+    const p = period(o.order_purchase_timestamp);
+    if (p < '2016-01') continue;
+
+    const state = custState.get(o.customer_id) ?? 'XX';
+    const paysForOrder = paysByOrder.get(o.order_id) ?? [];
+    const primaryPay = paysForOrder.find(x => x.payment_sequential === '1')?.payment_type ?? 'credit_card';
+
+    let rev = 0;
+    for (const pay of paysForOrder) {
+      const v = Number(pay.payment_value) || 0;
+      rev += v;
+      payTypeRevenue.set(pay.payment_type, (payTypeRevenue.get(pay.payment_type) ?? 0) + v);
+    }
+
+    if (rev <= 0) continue;
+
+    const agg = acc(byPeriod, p);
+    const seg = acc(bySegPeriod, primaryPay + '|' + p);
+    agg.revenue += rev; agg.orders++;
+    seg.revenue += rev; seg.orders++;
+
+    orderValues.push(rev);
+    stateRevenue.set(state, (stateRevenue.get(state) ?? 0) + rev);
+
+    const gk = (m: string) => state + '|' + m + '|' + p;
+    geoData.set(gk('revenue'), (geoData.get(gk('revenue')) ?? 0) + rev);
+    geoData.set(gk('orders'), (geoData.get(gk('orders')) ?? 0) + 1);
+
+    for (const it of (itemsByOrder.get(o.order_id) ?? [])) {
+      const cat = prodCat.get(it.product_id) ?? 'other';
+      const itRev = (Number(it.price) || 0) + (Number(it.freight_value) || 0);
+      catRevenue.set(cat, (catRevenue.get(cat) ?? 0) + itRev);
+      sellerRev.set(it.seller_id, (sellerRev.get(it.seller_id) ?? 0) + itRev);
+    }
+
+    const score = reviewMap.get(o.order_id);
+    if (score && score >= 1 && score <= 5) {
+      agg.reviewSum += score; agg.reviewN++;
+      seg.reviewSum += score; seg.reviewN++;
+      reviewDist[score - 1]++;
+
+      if (score <= 2 && eventBuf.length < 60) {
+        eventBuf.push([CID_OLIST, 'low_review', score + '-star review (' + o.order_id.substring(0, 8) + ')',
+          o.order_purchase_timestamp, null, 'closed', score === 1 ? 'critical' : 'warning',
+          JSON.stringify({ order_id: o.order_id, score, state })]);
+      }
+    }
+
+    if (o.order_delivered_customer_date && o.order_purchase_timestamp) {
+      const ms = new Date(o.order_delivered_customer_date).getTime() - new Date(o.order_purchase_timestamp).getTime();
+      const days = ms / 86_400_000;
+      if (days > 0 && days < 365) {
+        agg.delaySum += days; agg.delayN++;
+        seg.delaySum += days; seg.delayN++;
+        deliveryDays.push(days);
+
+        if (days > 30 && eventBuf.length < 120) {
+          eventBuf.push([CID_OLIST, 'late_delivery',
+            'Order ' + o.order_id.substring(0, 8) + ': ' + Math.round(days) + 'd delivery',
+            o.order_purchase_timestamp, o.order_delivered_customer_date,
+            'resolved', days > 60 ? 'critical' : 'warning',
+            JSON.stringify({ days: Math.round(days), state })]);
+        }
+      }
+    }
+
+    if (!statusByPeriod.has(p)) statusByPeriod.set(p, new Map());
+    const sm = statusByPeriod.get(p)!;
+    sm.set(o.order_status, (sm.get(o.order_status) ?? 0) + 1);
+  }
+
+  db.transaction(() => {
+    for (const [p, m] of byPeriod) {
+      stmt.ts.run(CID_OLIST, 'revenue', null, p, round2(m.revenue), null, 'BRL');
+      stmt.ts.run(CID_OLIST, 'order_count', null, p, m.orders, null, 'orders');
+      stmt.ts.run(CID_OLIST, 'avg_order_value', null, p, round2(m.revenue / m.orders), null, 'BRL');
+      if (m.reviewN) stmt.ts.run(CID_OLIST, 'avg_review_score', null, p, round2(m.reviewSum / m.reviewN), null, 'score');
+      if (m.delayN) stmt.ts.run(CID_OLIST, 'avg_delivery_days', null, p, round2(m.delaySum / m.delayN), null, 'days');
+    }
+    for (const [key, m] of bySegPeriod) {
+      const idx = key.indexOf('|');
+      const seg = key.substring(0, idx);
+      const p = key.substring(idx + 1);
+      stmt.ts.run(CID_OLIST, 'revenue', seg, p, round2(m.revenue), null, 'BRL');
+      stmt.ts.run(CID_OLIST, 'order_count', seg, p, m.orders, null, 'orders');
+      if (m.orders) stmt.ts.run(CID_OLIST, 'avg_order_value', seg, p, round2(m.revenue / m.orders), null, 'BRL');
+      if (m.reviewN) stmt.ts.run(CID_OLIST, 'avg_review_score', seg, p, round2(m.reviewSum / m.reviewN), null, 'score');
+      if (m.delayN) stmt.ts.run(CID_OLIST, 'avg_delivery_days', seg, p, round2(m.delaySum / m.delayN), null, 'days');
+    }
+  })();
+
+  const latestP = [...byPeriod.keys()].sort().pop()!;
+  db.transaction(() => {
+    for (const [cat, v] of topN(catRevenue, 20)) stmt.bd.run(CID_OLIST, 'product_category', cat, null, round2(v), latestP);
+    for (const [st, v] of topN(stateRevenue, 20)) stmt.bd.run(CID_OLIST, 'customer_state', st, null, round2(v), latestP);
+    for (const [pt, v] of topN(payTypeRevenue, 10)) stmt.bd.run(CID_OLIST, 'payment_type', pt, null, round2(v), latestP);
+  })();
+
+  db.transaction(() => {
+    const stages = ['approved', 'invoiced', 'shipped', 'delivered'] as const;
+    const periods = [...statusByPeriod.keys()].sort().slice(-6);
+    for (const p of periods) {
+      const sm = statusByPeriod.get(p)!;
+      let prev = 'created';
+      for (const s of stages) {
+        const v = sm.get(s) ?? 0;
+        if (v > 0) stmt.fl.run(CID_OLIST, 'order_funnel', prev, s, v, p);
+        prev = s;
+      }
+    }
+  })();
+
+  db.transaction(() => {
+    for (const [sid, rev] of topN(sellerRev, 30)) {
+      const info = sellerMap.get(sid);
+      stmt.en.run(CID_OLIST, 'seller', sid.substring(0, 12),
+        JSON.stringify({ revenue: Math.round(rev), city: info?.city, state: info?.state }));
+    }
+    for (const [cat, rev] of topN(catRevenue, 25)) {
+      stmt.en.run(CID_OLIST, 'product_category', cat, JSON.stringify({ revenue: Math.round(rev) }));
+    }
+  })();
+
+  db.transaction(() => {
+    for (let i = 0; i < 5; i++) stmt.di.run(CID_OLIST, 'review_score', String(i + 1), reviewDist[i]);
+
+    const sorted = deliveryDays.sort((a, b) => a - b);
+    const p95 = sorted[Math.floor(sorted.length * 0.95)] ?? 30;
+    const bw = p95 / 10;
+    for (let i = 0; i < 10; i++) {
+      const lo = i * bw, hi = lo + bw;
+      const n = sorted.filter(d => d >= lo && (i === 9 ? true : d < hi)).length;
+      stmt.di.run(CID_OLIST, 'delivery_days', Math.round(lo) + '-' + Math.round(hi) + 'd', n);
+    }
+
+    const ovSorted = orderValues.sort((a, b) => a - b);
+    const ovP95 = ovSorted[Math.floor(ovSorted.length * 0.95)] ?? 500;
+    const ovBw = ovP95 / 10;
+    for (let i = 0; i < 10; i++) {
+      const lo = i * ovBw, hi = lo + ovBw;
+      const n = ovSorted.filter(v => v >= lo && (i === 9 ? true : v < hi)).length;
+      stmt.di.run(CID_OLIST, 'order_value', Math.round(lo) + '-' + Math.round(hi), n);
+    }
+  })();
+
+  db.transaction(() => { for (const args of eventBuf) stmt.ev.run(...args); })();
+
+  db.transaction(() => {
+    for (const [key, val] of geoData) {
+      const parts = key.split('|');
+      stmt.gm.run(CID_OLIST, parts[0], parts[1], round2(val), parts[2]);
+    }
+  })();
+
+  console.log('  Olist: ~' + (byPeriod.size * 5 + bySegPeriod.size * 5) + ' ts rows, ' + eventBuf.length + ' events');
+}
+
+// ═══════════════════════════════════════════════════════════
+//  SKYPULSE - US FLIGHTS 2015
+// ═══════════════════════════════════════════════════════════
+async function seedFlights() {
+  console.log('Seeding Flights (streaming 5.8M rows)...');
+
+  const airlines = loadCsv('flights', 'airlines.csv');
+  const airports = loadCsv('flights', 'airports.csv');
+
+  const airlineName = new Map(airlines.map(a => [a.IATA_CODE, a.AIRLINE]));
+  const airportMeta = new Map(airports.map(a => [a.IATA_CODE, {
+    name: a.AIRPORT, city: a.CITY, state: a.STATE,
+    lat: Number(a.LATITUDE), lon: Number(a.LONGITUDE),
+  }]));
+
+  const TOP5 = new Set(['WN', 'DL', 'AA', 'UA', 'US']);
+
+  interface Bucket {
+    flights: number; cancelled: number; onTime: number;
+    delaySum: number; delayN: number;
+    distSum: number; distN: number;
+  }
+  const fresh = (): Bucket => ({ flights: 0, cancelled: 0, onTime: 0, delaySum: 0, delayN: 0, distSum: 0, distN: 0 });
+
+  const buckets = new Map<string, Bucket>();
+  function bk(seg: string | null, p: string): Bucket {
+    const k = (seg ?? '') + '|' + p;
+    if (!buckets.has(k)) buckets.set(k, fresh());
+    return buckets.get(k)!;
+  }
+
+  const airlineTotal = new Map<string, number>();
+  const routeCount = new Map<string, number>();
+  const cancelReason = new Map<string, number>();
+  const dowCount = new Map<number, number>();
+  const stateFlights = new Map<string, number>();
+  const stateDelay = new Map<string, { sum: number; n: number }>();
+  const dayCancel = new Map<string, { total: number; cancelled: number }>();
+  const sampleDelays: number[] = [];
+  const sampleDist: number[] = [];
+  const severeEvents: Parameters<typeof stmt.ev.run>[] = [];
+
+  let rows = 0;
+
+  const rl = createInterface({
+    input: createReadStream(join(RAW, 'flights', 'flights.csv')),
+    crlfDelay: Infinity,
+  });
+
+  let headers: string[] = [];
+  for await (const line of rl) {
+    if (rows === 0) { headers = line.split(','); rows++; continue; }
+    rows++;
+    const vals = line.split(',');
+    const r: Record<string, string> = {};
+    for (let i = 0; i < headers.length; i++) r[headers[i]] = vals[i] ?? '';
+
+    const month = r.MONTH.padStart(2, '0');
+    const p = '2015-' + month;
+    const al = r.AIRLINE;
+    const isCancelled = r.CANCELLED === '1';
+    const delay = Number(r.ARRIVAL_DELAY);
+    const dist = Number(r.DISTANCE);
+
+    const agg = bk(null, p);
+    agg.flights++;
+
+    if (TOP5.has(al)) {
+      const seg = bk(al, p);
+      seg.flights++;
+      if (isCancelled) seg.cancelled++;
+      if (!isNaN(delay)) { seg.delaySum += delay; seg.delayN++; if (delay <= 15) seg.onTime++; }
+      if (dist > 0) { seg.distSum += dist; seg.distN++; }
+    }
+
+    if (isCancelled) {
+      agg.cancelled++;
+      if (r.CANCELLATION_REASON) cancelReason.set(r.CANCELLATION_REASON, (cancelReason.get(r.CANCELLATION_REASON) ?? 0) + 1);
+    }
+
+    if (!isNaN(delay)) {
+      agg.delaySum += delay; agg.delayN++;
+      if (delay <= 15) agg.onTime++;
+    }
+    if (dist > 0) { agg.distSum += dist; agg.distN++; }
+
+    airlineTotal.set(al, (airlineTotal.get(al) ?? 0) + 1);
+
+    const route = r.ORIGIN_AIRPORT + '-' + r.DESTINATION_AIRPORT;
+    routeCount.set(route, (routeCount.get(route) ?? 0) + 1);
+
+    const dow = Number(r.DAY_OF_WEEK);
+    dowCount.set(dow, (dowCount.get(dow) ?? 0) + 1);
+
+    const originState = airportMeta.get(r.ORIGIN_AIRPORT)?.state;
+    if (originState) {
+      stateFlights.set(originState, (stateFlights.get(originState) ?? 0) + 1);
+      if (!isNaN(delay)) {
+        const sd = stateDelay.get(originState) ?? { sum: 0, n: 0 };
+        sd.sum += delay; sd.n++;
+        stateDelay.set(originState, sd);
+      }
+    }
+
+    const dateKey = '2015-' + month + '-' + r.DAY.padStart(2, '0');
+    const dc = dayCancel.get(dateKey) ?? { total: 0, cancelled: 0 };
+    dc.total++; if (isCancelled) dc.cancelled++;
+    dayCancel.set(dateKey, dc);
+
+    if (rows % 1000 === 0) {
+      if (!isNaN(delay)) sampleDelays.push(delay);
+      if (dist > 0) sampleDist.push(dist);
+    }
+
+    if (!isNaN(delay) && delay > 240 && severeEvents.length < 80) {
+      severeEvents.push([CID_FLIGHTS, 'severe_delay',
+        al + r.FLIGHT_NUMBER + ' ' + r.ORIGIN_AIRPORT + '->' + r.DESTINATION_AIRPORT + ' +' + Math.round(delay) + 'm',
+        dateKey, null, 'resolved', delay > 480 ? 'critical' : 'warning',
+        JSON.stringify({ airline: al, flight: r.FLIGHT_NUMBER, origin: r.ORIGIN_AIRPORT, dest: r.DESTINATION_AIRPORT, delay: Math.round(delay) })]);
+    }
+
+    if (rows % 1_000_000 === 0) process.stdout.write('  ' + (rows / 1_000_000).toFixed(1) + 'M rows...\r');
+  }
+  console.log('  Streamed ' + (rows - 1) + ' flight records');
+
+  db.transaction(() => {
+    for (const [key, b] of buckets) {
+      const idx = key.indexOf('|');
+      const seg = key.substring(0, idx) || null;
+      const p = key.substring(idx + 1);
+      stmt.ts.run(CID_FLIGHTS, 'total_flights', seg, p, b.flights, null, 'flights');
+      if (b.delayN) stmt.ts.run(CID_FLIGHTS, 'avg_arrival_delay', seg, p, round2(b.delaySum / b.delayN), null, 'min');
+      if (b.flights) stmt.ts.run(CID_FLIGHTS, 'cancellation_rate', seg, p, round2(b.cancelled / b.flights * 100), null, '%');
+      if (b.delayN) stmt.ts.run(CID_FLIGHTS, 'on_time_pct', seg, p, round2(b.onTime / b.delayN * 100), null, '%');
+      if (b.distN) stmt.ts.run(CID_FLIGHTS, 'avg_distance', seg, p, round2(b.distSum / b.distN), null, 'mi');
+    }
+  })();
+
+  db.transaction(() => {
+    for (const [al, cnt] of topN(airlineTotal, 14))
+      stmt.bd.run(CID_FLIGHTS, 'airline', airlineName.get(al) ?? al, null, cnt, '2015-12');
+    const reasonLabel: Record<string, string> = { A: 'Carrier', B: 'Weather', C: 'NAS', D: 'Security' };
+    for (const [r, cnt] of cancelReason)
+      stmt.bd.run(CID_FLIGHTS, 'cancellation_reason', reasonLabel[r] ?? r, null, cnt, '2015-12');
+    const dowLabel = ['', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+    for (const [d, cnt] of dowCount)
+      stmt.bd.run(CID_FLIGHTS, 'day_of_week', dowLabel[d] ?? String(d), null, cnt, '2015-12');
+  })();
+
+  db.transaction(() => {
+    for (const [route, cnt] of topN(routeCount, 30)) {
+      const parts = route.split('-');
+      stmt.fl.run(CID_FLIGHTS, 'route', parts[0], parts[1], cnt, '2015-12');
+    }
+  })();
+
+  db.transaction(() => {
+    for (const [code, name] of airlineName)
+      stmt.en.run(CID_FLIGHTS, 'airline', name, JSON.stringify({ iata: code, flights: airlineTotal.get(code) ?? 0 }));
+    const topStates = topN(stateFlights, 20);
+    for (const [st] of topStates) {
+      const matching = [...airportMeta.entries()].filter(([, m]) => m.state === st).slice(0, 3);
+      for (const [code, m] of matching) {
+        stmt.en.run(CID_FLIGHTS, 'airport', m.name,
+          JSON.stringify({ iata: code, city: m.city, state: m.state, lat: m.lat, lon: m.lon }));
+      }
+    }
+  })();
+
+  db.transaction(() => {
+    const ds = sampleDelays.sort((a, b) => a - b);
+    if (ds.length) {
+      const lo = ds[Math.floor(ds.length * 0.05)];
+      const hi = ds[Math.floor(ds.length * 0.95)];
+      const bw = (hi - lo) / 10;
+      for (let i = 0; i < 10; i++) {
+        const a = lo + i * bw, b = a + bw;
+        stmt.di.run(CID_FLIGHTS, 'arrival_delay', Math.round(a) + ' to ' + Math.round(b) + 'min',
+          ds.filter(v => v >= a && (i === 9 ? true : v < b)).length);
+      }
+    }
+    const dd = sampleDist.sort((a, b) => a - b);
+    if (dd.length) {
+      const bw = dd[dd.length - 1] / 10;
+      for (let i = 0; i < 10; i++) {
+        const a = i * bw, b = a + bw;
+        stmt.di.run(CID_FLIGHTS, 'flight_distance', Math.round(a) + ' to ' + Math.round(b) + 'mi',
+          dd.filter(v => v >= a && (i === 9 ? true : v < b)).length);
+      }
+    }
+  })();
+
+  db.transaction(() => {
+    for (const args of severeEvents) stmt.ev.run(...args);
+    for (const [date, { total, cancelled }] of dayCancel) {
+      const rate = cancelled / total;
+      if (rate > 0.05 && total > 10000) {
+        stmt.ev.run(CID_FLIGHTS, 'mass_cancellation',
+          date + ': ' + cancelled + '/' + total + ' cancelled (' + (rate * 100).toFixed(1) + '%)',
+          date, null, 'resolved', rate > 0.15 ? 'critical' : 'warning',
+          JSON.stringify({ total, cancelled, rate: round2(rate * 100) }));
+      }
+    }
+  })();
+
+  db.transaction(() => {
+    for (const [st, cnt] of topN(stateFlights, 30)) {
+      stmt.gm.run(CID_FLIGHTS, st, 'flights', cnt, '2015-12');
+      const sd = stateDelay.get(st);
+      if (sd && sd.n) stmt.gm.run(CID_FLIGHTS, st, 'avg_delay', round2(sd.sum / sd.n), '2015-12');
+    }
+  })();
+
+  console.log('  Flights: ' + buckets.size + ' ts buckets, ' + severeEvents.length + ' events');
+}
+
+// ═══════════════════════════════════════════════════════════
+//  GLOBALTRADE - TRADE WAR
+// ═══════════════════════════════════════════════════════════
+function seedTradeWar() {
+  console.log('Seeding Trade War...');
+
+  const stocks = loadCsv('favorita', 'stock_market_reaction.csv');
+  const currencies = loadCsv('favorita', 'currency_impact.csv');
+  const inflation = loadCsv('favorita', 'inflation_response.csv');
+  const tariffs = loadCsv('favorita', 'tariff_timeline.csv');
+  const sectors = loadCsv('favorita', 'sector_impact.csv');
+  const tradeVol = loadCsv('favorita', 'trade_volume_annual.csv');
+
+  interface TsBucket { sum: number; n: number }
+  const ts = new Map<string, TsBucket>();
+  function addTs(metric: string, seg: string | null, p: string, v: number) {
+    const k = metric + '|' + (seg ?? '') + '|' + p;
+    const b = ts.get(k) ?? { sum: 0, n: 0 };
+    b.sum += v; b.n++;
+    ts.set(k, b);
+  }
+
+  for (const r of stocks) {
+    if (!r.date || !r.close) continue;
+    const p = period(r.date);
+    const close = Number(r.close);
+    if (isNaN(close)) continue;
+    addTs('market_index', null, p, close);
+    addTs('market_index', r.country, p, close);
+    if (r.volatility_20d) {
+      const vol = Number(r.volatility_20d);
+      if (!isNaN(vol)) {
+        addTs('market_volatility', null, p, vol);
+        addTs('market_volatility', r.country, p, vol);
       }
     }
   }
-  return count;
-}
 
-function seedBreakdowns(
-  companyId: number,
-  dimensions: Array<{
-    dimension: string;
-    categories: Array<{ name: string; parent?: string; base: number }>;
-  }>,
-  period = '2025-12',
-): number {
-  let count = 0;
-  for (const dim of dimensions) {
-    for (const cat of dim.categories) {
-      insertBd.run(
-        companyId,
-        dim.dimension,
-        cat.name,
-        cat.parent ?? null,
-        jitter(cat.base),
-        period,
-      );
-      count++;
+  for (const r of currencies) {
+    if (!r.date || !r.rate_vs_usd) continue;
+    const p = period(r.date);
+    const rate = Number(r.rate_vs_usd);
+    if (isNaN(rate)) continue;
+    addTs('fx_rate', r.currency, p, rate);
+    addTs('fx_rate', null, p, rate);
+  }
+
+  for (const r of inflation) {
+    if (!r.date || !r.value || r.country !== 'USA') continue;
+    const p = period(r.date);
+    const v = Number(r.value);
+    if (isNaN(v)) continue;
+    addTs('us_cpi', null, p, v);
+    addTs('us_cpi', r.category, p, v);
+  }
+
+  for (const r of tariffs) {
+    if (!r.date) continue;
+    const p = period(r.date);
+    addTs('tariff_actions', null, p, 1);
+    addTs('tariff_actions', r.target_country, p, 1);
+  }
+
+  db.transaction(() => {
+    for (const [key, b] of ts) {
+      const firstPipe = key.indexOf('|');
+      const secondPipe = key.indexOf('|', firstPipe + 1);
+      const metric = key.substring(0, firstPipe);
+      const seg = key.substring(firstPipe + 1, secondPipe) || null;
+      const p = key.substring(secondPipe + 1);
+      const isCount = metric === 'tariff_actions';
+      const val = isCount ? b.sum : round2(b.sum / b.n);
+      const unit = metric === 'market_index' ? 'index' : metric === 'market_volatility' ? '%'
+        : metric === 'fx_rate' ? 'rate' : metric === 'us_cpi' ? 'index' : 'actions';
+      stmt.ts.run(CID_TRADE, metric, seg, p, val, null, unit);
     }
-  }
-  return count;
-}
+  })();
 
-function seedFlows(
-  companyId: number,
-  flowType: string,
-  edges: Array<{ source: string; target: string; base: number }>,
-): number {
-  let count = 0;
-  for (const period of ['2025-06', '2025-09', '2025-12']) {
-    for (const edge of edges) {
-      insertFl.run(
-        companyId,
-        flowType,
-        edge.source,
-        edge.target,
-        jitter(edge.base),
-        period,
-      );
-      count++;
+  const sectorVol = new Map<string, number>();
+  for (const r of sectors) {
+    if (!r.close) continue;
+    const label = r.sector_label || r.sector || 'Other';
+    sectorVol.set(label, (sectorVol.get(label) ?? 0) + (Number(r.volume) || 0));
+  }
+
+  const countryTariffs = new Map<string, number>();
+  const tariffTypes = new Map<string, number>();
+  for (const r of tariffs) {
+    countryTariffs.set(r.target_country, (countryTariffs.get(r.target_country) ?? 0) + 1);
+    tariffTypes.set(r.type, (tariffTypes.get(r.type) ?? 0) + 1);
+  }
+
+  const latestP = [...ts.keys()].map(k => { const i = k.lastIndexOf('|'); return k.substring(i + 1); }).sort().pop() ?? '2024-12';
+  db.transaction(() => {
+    for (const [s, v] of topN(sectorVol, 15)) stmt.bd.run(CID_TRADE, 'sector', s, null, v, latestP);
+    for (const [c, v] of countryTariffs) stmt.bd.run(CID_TRADE, 'target_country', c, null, v, latestP);
+    for (const [t, v] of tariffTypes) stmt.bd.run(CID_TRADE, 'tariff_type', t, null, v, latestP);
+  })();
+
+  const flowMap = new Map<string, number>();
+  for (const r of tariffs) {
+    const k = r.imposing_country + '|' + r.target_country;
+    flowMap.set(k, (flowMap.get(k) ?? 0) + 1);
+  }
+  db.transaction(() => {
+    for (const [k, v] of flowMap) {
+      const parts = k.split('|');
+      stmt.fl.run(CID_TRADE, 'tariff_flow', parts[0], parts[1], v, latestP);
     }
-  }
-  return count;
-}
+  })();
 
-function seedEntities(
-  companyId: number,
-  entities: Array<{ type: string; name: string; attrs: object }>,
-): number {
-  let count = 0;
-  for (const e of entities) {
-    insertEn.run(companyId, e.type, e.name, JSON.stringify(e.attrs));
-    count++;
-  }
-  return count;
-}
+  db.transaction(() => {
+    for (const r of tariffs) {
+      stmt.en.run(CID_TRADE, 'tariff_action',
+        r.imposing_country + ' -> ' + r.target_country + ': ' + r.sector + ' ' + r.tariff_rate_pct + '%',
+        JSON.stringify({
+          date: r.date, sector: r.sector, rate: Number(r.tariff_rate_pct),
+          prev_rate: Number(r.prev_rate_pct), type: r.type,
+          trade_value_bn: Number(r.estimated_trade_value_usd_bn) || null,
+          retaliation: r.retaliation === 'True',
+        }));
+    }
+    const uniqueCurrencies = new Set(currencies.map(c => c.currency));
+    for (const cur of uniqueCurrencies) {
+      const sample = currencies.find(c => c.currency === cur);
+      stmt.en.run(CID_TRADE, 'currency', cur,
+        JSON.stringify({ country: sample?.country, latest_rate: Number(sample?.rate_vs_usd) || null }));
+    }
+  })();
 
-function seedDistributions(
-  companyId: number,
-  specs: Array<{
-    metric: string;
-    min: number;
-    max: number;
-    buckets: number;
-    segments?: string[];
-  }>,
-): number {
-  let count = 0;
-  for (const spec of specs) {
-    const allSegs: Array<string | null> = spec.segments
-      ? [null, ...spec.segments]
-      : [null];
-    for (const seg of allSegs) {
-      for (let b = 0; b < spec.buckets; b++) {
-        const u = rng();
-        const v = spec.min + (spec.max - spec.min) * Math.pow(u, 1.5);
-        insertDi.run(companyId, spec.metric, seg, v);
-        count++;
+  db.transaction(() => {
+    const rates = tariffs.map(r => Number(r.tariff_rate_pct)).filter(v => !isNaN(v) && v > 0).sort((a, b) => a - b);
+    if (rates.length) {
+      const max = rates[rates.length - 1];
+      const bw = max / 8;
+      for (let i = 0; i < 8; i++) {
+        const lo = i * bw, hi = lo + bw;
+        stmt.di.run(CID_TRADE, 'tariff_rate', Math.round(lo) + '-' + Math.round(hi) + '%',
+          rates.filter(v => v >= lo && (i === 7 ? v <= hi : v < hi)).length);
       }
     }
-  }
-  return count;
-}
 
-interface EventSpec {
-  type: string;
-  name: string;
-  startedAt: string;
-  endedAt?: string;
-  status: string;
-  severity?: string;
-  metadata?: object;
-}
-
-function seedEvents(companyId: number, evts: EventSpec[]): number {
-  let count = 0;
-  for (const e of evts) {
-    insertEv.run(
-      companyId,
-      e.type,
-      e.name,
-      e.startedAt,
-      e.endedAt ?? null,
-      e.status,
-      e.severity ?? null,
-      JSON.stringify(e.metadata ?? {}),
-    );
-    count++;
-  }
-  return count;
-}
-
-function seedGeoMetrics(
-  companyId: number,
-  regions: string[],
-  metrics: Array<{ name: string; base: number; unit: string }>,
-): number {
-  let count = 0;
-  for (const period of ['2025-06', '2025-09', '2025-12']) {
-    for (const region of regions) {
-      for (const m of metrics) {
-        insertGm.run(
-          companyId,
-          region,
-          m.name,
-          jitter(m.base),
-          period,
-        );
-        count++;
+    const returns = stocks.map(r => Number(r.daily_return_pct)).filter(v => !isNaN(v));
+    if (returns.length) {
+      const sorted = returns.sort((a, b) => a - b);
+      const lo = sorted[Math.floor(sorted.length * 0.02)];
+      const hi = sorted[Math.floor(sorted.length * 0.98)];
+      const bw = (hi - lo) / 10;
+      for (let i = 0; i < 10; i++) {
+        const a = lo + i * bw, b = a + bw;
+        stmt.di.run(CID_TRADE, 'daily_return', round2(a) + ' to ' + round2(b) + '%',
+          sorted.filter(v => v >= a && (i === 9 ? true : v < b)).length);
       }
     }
+  })();
+
+  db.transaction(() => {
+    for (const r of tariffs) {
+      stmt.ev.run(CID_TRADE, 'tariff_announcement',
+        r.imposing_country + ' -> ' + r.target_country + ': ' + r.sector + ' @ ' + r.tariff_rate_pct + '%',
+        r.date, null, 'completed',
+        Number(r.tariff_rate_pct) >= 25 ? 'critical' : 'warning',
+        JSON.stringify({ sector: r.sector, rate: Number(r.tariff_rate_pct), notes: r.notes }));
+    }
+
+    const dailyReturns = new Map<string, number[]>();
+    for (const r of stocks) {
+      if (!r.daily_return_pct || r.country !== 'USA') continue;
+      const ret = Number(r.daily_return_pct);
+      if (isNaN(ret)) continue;
+      const list = dailyReturns.get(r.date) ?? [];
+      list.push(ret);
+      dailyReturns.set(r.date, list);
+    }
+    let shockCount = 0;
+    for (const [date, rets] of dailyReturns) {
+      const avg = rets.reduce((a, b) => a + b, 0) / rets.length;
+      if (Math.abs(avg) > 2 && shockCount < 40) {
+        shockCount++;
+        stmt.ev.run(CID_TRADE, 'market_shock',
+          'US markets ' + (avg > 0 ? '+' : '') + round2(avg) + '% on ' + date,
+          date, null, 'resolved',
+          Math.abs(avg) > 4 ? 'critical' : 'warning',
+          JSON.stringify({ avg_return: round2(avg) }));
+      }
+    }
+  })();
+
+  const countryTrade = new Map<string, number>();
+  for (const r of tradeVol) {
+    if (r.indicator === 'NE.EXP.GNFS.CD') {
+      const v = Number(r.value);
+      if (!isNaN(v)) countryTrade.set(r.country, (countryTrade.get(r.country) ?? 0) + v);
+    }
   }
-  return count;
+  db.transaction(() => {
+    for (const [country, v] of topN(countryTrade, 15))
+      stmt.gm.run(CID_TRADE, country, 'total_exports', v, latestP);
+    for (const [country, cnt] of countryTariffs)
+      stmt.gm.run(CID_TRADE, country, 'tariff_actions', cnt, latestP);
+  })();
+
+  console.log('  Trade War: ' + ts.size + ' ts buckets, ' + tariffs.length + ' tariff events');
 }
 
-// ============================================================================
-// Main seed transaction
-// ============================================================================
-const seed = db.transaction(() => {
-  const totals: Record<string, number> = {};
+// ═══════════════════════════════════════════════════════════
+//  MAIN
+// ═══════════════════════════════════════════════════════════
+async function main() {
+  console.log('--- Control Room Seed ---');
+  const t0 = Date.now();
+  seedOlist();
+  await seedFlights();
+  seedTradeWar();
 
-  // -- Insert companies -------------------------------------------------------
-  const companyIds: Record<string, number> = {};
-  for (const c of COMPANIES) {
-    const result = insertCompany.run(c.slug, c.name, c.sector, c.tagline);
-    companyIds[c.slug] = result.lastInsertRowid as number;
+  console.log('\n--- Row Counts ---');
+  for (const table of ['companies', 'time_series', 'breakdowns', 'flows', 'entities', 'distributions', 'events', 'geo_metrics']) {
+    const { cnt } = db.prepare('SELECT COUNT(*) as cnt FROM ' + table).get() as { cnt: number };
+    console.log('  ' + table + ': ' + cnt);
   }
 
-  // ==========================================================================
-  // 1. Meridian Capital (Finance)
-  // ==========================================================================
-  const mc = companyIds['meridian-capital'];
-
-  // time_series: 5 metrics x (1 total + 3 segments) x 12 months = 240
-  totals['ts_mc'] = seedTimeSeries(mc, [
-    { name: 'revenue',    start: 14200000,    growth: 0.025,  noise: 0.05, unit: 'USD',   segments: ['institutional', 'retail', 'private'] },
-    { name: 'margin',     start: 0.28,        growth: 0.004,  noise: 0.03, unit: '%',     segments: ['institutional', 'retail', 'private'] },
-    { name: 'aum',        start: 2100000000,  growth: 0.018,  noise: 0.04, unit: 'USD',   segments: ['institutional', 'retail', 'private'] },
-    { name: 'churn_rate', start: 0.024,       growth: -0.003, noise: 0.04, unit: '%',     segments: ['institutional', 'retail', 'private'] },
-    { name: 'nps',        start: 42,          growth: 0.01,   noise: 0.06, unit: 'score', segments: ['institutional', 'retail', 'private'] },
-  ]);
-
-  totals['bd_mc'] = seedBreakdowns(mc, [
-    {
-      dimension: 'revenue_by_product',
-      categories: [
-        { name: 'Fixed Income', base: 5200000 },
-        { name: 'Equity',       base: 4100000 },
-        { name: 'Alternatives', base: 2800000 },
-        { name: 'Advisory Fees',base: 1900000 },
-        { name: 'Currency',     base:  900000 },
-      ],
-    },
-    {
-      dimension: 'costs_by_department',
-      categories: [
-        { name: 'Operations',  base: 3100000 },
-        { name: 'Technology',  base: 2200000 },
-        { name: 'Compliance',  base: 1500000 },
-        { name: 'HR',          base: 1200000 },
-        { name: 'Marketing',   base:  700000 },
-      ],
-    },
-  ]);
-
-  totals['fl_mc'] = seedFlows(mc, 'fund_flow', [
-    { source: 'Pension Funds',   target: 'Equity Pool',     base: 320000000 },
-    { source: 'Pension Funds',   target: 'Fixed Income',    base: 280000000 },
-    { source: 'Family Offices',  target: 'Alternatives',    base: 150000000 },
-    { source: 'HNW Individuals', target: 'Advisory',        base:  90000000 },
-    { source: 'Equity Pool',     target: 'US Equities',     base: 200000000 },
-    { source: 'Fixed Income',    target: 'Bonds Portfolio', base: 250000000 },
-  ]);
-
-  totals['en_mc'] = seedEntities(mc, [
-    { type: 'client',    name: 'Apex Pension Fund',     attrs: { aum: 480000000, tier: 'institutional' } },
-    { type: 'client',    name: 'Orion Family Office',   attrs: { aum: 210000000, tier: 'private' } },
-    { type: 'client',    name: 'Brightwell Endowment',  attrs: { aum: 340000000, tier: 'institutional' } },
-    { type: 'client',    name: 'Summit HNW Group',      attrs: { aum:  95000000, tier: 'retail' } },
-    { type: 'client',    name: 'Palisade Sovereign',    attrs: { aum: 720000000, tier: 'institutional' } },
-    { type: 'portfolio', name: 'Global Equity Alpha',   attrs: { strategy: 'long-only', sharpe: 1.42 } },
-    { type: 'portfolio', name: 'Multi-Asset Income',    attrs: { strategy: 'income',    sharpe: 0.98 } },
-    { type: 'portfolio', name: 'Absolute Return',       attrs: { strategy: 'hedge',     sharpe: 1.21 } },
-    { type: 'portfolio', name: 'Fixed Income Core',     attrs: { strategy: 'passive',   sharpe: 0.72 } },
-    { type: 'advisor',   name: 'Sarah Mitchell',        attrs: { clients: 12, aum: 380000000 } },
-    { type: 'advisor',   name: 'David Chen',            attrs: { clients: 8,  aum: 290000000 } },
-    { type: 'advisor',   name: 'Priya Nair',            attrs: { clients: 15, aum: 510000000 } },
-    { type: 'advisor',   name: 'Marco Rivera',          attrs: { clients: 6,  aum: 180000000 } },
-    { type: 'advisor',   name: 'Kate Ashford',          attrs: { clients: 10, aum: 320000000 } },
-    { type: 'fund',      name: 'Meridian Core Fund',    attrs: { nav: 1200000000 } },
-    { type: 'fund',      name: 'Meridian Growth Fund',  attrs: { nav:  850000000 } },
-    { type: 'fund',      name: 'Meridian Income Fund',  attrs: { nav:  650000000 } },
-    { type: 'fund',      name: 'Meridian Alts Fund',    attrs: { nav:  420000000 } },
-  ]);
-
-  totals['di_mc'] = seedDistributions(mc, [
-    { metric: 'client_returns',   min: -0.05, max: 0.32,        buckets: 60 },
-    { metric: 'client_aum',       min: 1000000, max: 800000000, buckets: 60 },
-    { metric: 'portfolio_sharpe', min: 0.2,   max: 2.5,         buckets: 50 },
-    { metric: 'advisor_aum',      min: 50000000, max: 600000000, buckets: 50 },
-    { metric: 'fund_nav_growth',  min: -0.08, max: 0.28,        buckets: 33 },
-  ]);
-
-  totals['ev_mc'] = seedEvents(mc, [
-    { type: 'market_event',  name: 'Q1 Market Correction',      startedAt: '2025-02-10', endedAt: '2025-02-28', status: 'resolved', severity: 'high',   metadata: { impact_pct: -4.2 } },
-    { type: 'market_event',  name: 'Rate Hike Announcement',    startedAt: '2025-05-01', endedAt: '2025-05-03', status: 'resolved', severity: 'medium', metadata: { basis_points: 25 } },
-    { type: 'compliance',    name: 'Annual SEC Review',          startedAt: '2025-03-01', endedAt: '2025-03-15', status: 'resolved', severity: 'low',    metadata: { findings: 2 } },
-    { type: 'compliance',    name: 'GDPR Audit',                 startedAt: '2025-07-14', endedAt: '2025-07-21', status: 'resolved', severity: 'low',    metadata: {} },
-    { type: 'rebalance',     name: 'Q1 Portfolio Rebalance',     startedAt: '2025-03-31', endedAt: '2025-04-02', status: 'resolved', severity: 'info',   metadata: { portfolios_touched: 42 } },
-    { type: 'rebalance',     name: 'Q2 Portfolio Rebalance',     startedAt: '2025-06-30', endedAt: '2025-07-02', status: 'resolved', severity: 'info',   metadata: { portfolios_touched: 44 } },
-    { type: 'rebalance',     name: 'Q3 Portfolio Rebalance',     startedAt: '2025-09-30', endedAt: '2025-10-02', status: 'resolved', severity: 'info',   metadata: { portfolios_touched: 46 } },
-    { type: 'client_onboard',name: 'Apex Pension Onboarding',    startedAt: '2025-01-15', endedAt: '2025-01-22', status: 'resolved', severity: 'info',   metadata: {} },
-    { type: 'client_onboard',name: 'Palisade Sovereign Deal',    startedAt: '2025-04-05', endedAt: '2025-04-10', status: 'resolved', severity: 'info',   metadata: {} },
-    { type: 'system',        name: 'Trading Platform Upgrade',   startedAt: '2025-08-10', endedAt: '2025-08-12', status: 'resolved', severity: 'medium', metadata: { downtime_min: 45 } },
-    { type: 'system',        name: 'Risk Engine Maintenance',    startedAt: '2025-10-05', endedAt: '2025-10-06', status: 'resolved', severity: 'low',    metadata: {} },
-    { type: 'risk_alert',    name: 'Concentration Risk Flag',    startedAt: '2025-11-18', status: 'active',   severity: 'medium', metadata: { portfolio: 'Equity Alpha' } },
-    { type: 'product_launch',name: 'ESG Fund Launched',          startedAt: '2025-06-01', endedAt: '2025-06-01', status: 'resolved', severity: 'info',   metadata: { nav_initial: 100000000 } },
-    { type: 'market_event',  name: 'Year-End Tax Optimization',  startedAt: '2025-12-01', endedAt: '2025-12-20', status: 'resolved', severity: 'low',    metadata: {} },
-  ]);
-
-  totals['gm_mc'] = seedGeoMetrics(
-    mc,
-    ['North America', 'Europe', 'Asia Pacific', 'Latin America', 'Middle East', 'Africa'],
-    [
-      { name: 'aum',     base: 400000000, unit: 'USD' },
-      { name: 'clients', base: 85,        unit: 'count' },
-    ],
-  );
-
-  // ==========================================================================
-  // 2. Velocity Growth (Sales/Marketing)
-  // ==========================================================================
-  const vg = companyIds['velocity-growth'];
-
-  totals['ts_vg'] = seedTimeSeries(vg, [
-    { name: 'conversions', start: 1240,      growth: 0.035, noise: 0.08, unit: 'count', segments: ['organic', 'paid', 'referral'] },
-    { name: 'cac',         start: 320,       growth: -0.01, noise: 0.06, unit: 'USD',   segments: ['organic', 'paid', 'referral'] },
-    { name: 'ltv',         start: 8400,      growth: 0.02,  noise: 0.04, unit: 'USD',   segments: ['organic', 'paid', 'referral'] },
-    { name: 'mrr',         start: 412000,    growth: 0.04,  noise: 0.05, unit: 'USD',   segments: ['organic', 'paid', 'referral'] },
-    { name: 'pipeline',    start: 3800000,   growth: 0.03,  noise: 0.07, unit: 'USD',   segments: ['organic', 'paid', 'referral'] },
-  ]);
-
-  totals['bd_vg'] = seedBreakdowns(vg, [
-    {
-      dimension: 'leads_by_channel',
-      categories: [
-        { name: 'Google Ads',   base: 4200 },
-        { name: 'Content/SEO',  base: 3100 },
-        { name: 'LinkedIn Ads', base: 2800 },
-        { name: 'Referral',     base: 1900 },
-        { name: 'Direct',       base: 1400 },
-        { name: 'Webinar',      base:  800 },
-      ],
-    },
-    {
-      dimension: 'conversion_by_stage',
-      categories: [
-        { name: 'Awareness to Interest', base: 0.38 },
-        { name: 'Interest to Trial',     base: 0.22 },
-        { name: 'Trial to Closed',       base: 0.14 },
-        { name: 'Closed to Expanded',    base: 0.31 },
-      ],
-    },
-  ]);
-
-  totals['fl_vg'] = seedFlows(vg, 'funnel', [
-    { source: 'Impression',     target: 'Click',          base: 180000 },
-    { source: 'Click',          target: 'Landing Page',   base:  45000 },
-    { source: 'Landing Page',   target: 'Lead Form',      base:  14000 },
-    { source: 'Lead Form',      target: 'Qualified Lead', base:   5600 },
-    { source: 'Qualified Lead', target: 'Demo',           base:   2100 },
-    { source: 'Demo',           target: 'Proposal',       base:   1200 },
-    { source: 'Proposal',       target: 'Closed Won',     base:    480 },
-  ]);
-
-  totals['en_vg'] = seedEntities(vg, [
-    { type: 'campaign', name: 'Q1 SaaS Awareness',        attrs: { channel: 'google',   budget: 85000,  status: 'completed' } },
-    { type: 'campaign', name: 'Spring Inbound Push',       attrs: { channel: 'content',  budget: 40000,  status: 'completed' } },
-    { type: 'campaign', name: 'Mid-Market ABM',            attrs: { channel: 'linkedin', budget: 120000, status: 'active' } },
-    { type: 'campaign', name: 'Q3 Retargeting',            attrs: { channel: 'paid',     budget: 65000,  status: 'active' } },
-    { type: 'campaign', name: 'Partner Referral Program',  attrs: { channel: 'referral', budget: 30000,  status: 'active' } },
-    { type: 'segment',  name: 'Enterprise (>500 seats)',   attrs: { ltv_avg: 42000, size: 'enterprise' } },
-    { type: 'segment',  name: 'Mid-Market (50-500)',       attrs: { ltv_avg: 12000, size: 'mid-market' } },
-    { type: 'segment',  name: 'SMB (<50)',                 attrs: { ltv_avg: 3200,  size: 'smb' } },
-    { type: 'channel',  name: 'Google Ads',                attrs: { cac: 310, roas: 4.2 } },
-    { type: 'channel',  name: 'LinkedIn',                  attrs: { cac: 480, roas: 2.8 } },
-    { type: 'channel',  name: 'Content/SEO',               attrs: { cac: 120, roas: 8.1 } },
-    { type: 'channel',  name: 'Referral',                  attrs: { cac: 90,  roas: 11.2 } },
-    { type: 'channel',  name: 'Events',                    attrs: { cac: 620, roas: 2.1 } },
-    { type: 'rep',      name: 'Jordan Walsh',              attrs: { quota: 800000, attainment: 0.94 } },
-    { type: 'rep',      name: 'Alex Kim',                  attrs: { quota: 700000, attainment: 1.12 } },
-    { type: 'rep',      name: 'Morgan Price',              attrs: { quota: 800000, attainment: 0.87 } },
-    { type: 'rep',      name: 'Taylor Brooks',             attrs: { quota: 600000, attainment: 1.05 } },
-    { type: 'rep',      name: 'Casey Nguyen',              attrs: { quota: 700000, attainment: 0.78 } },
-  ]);
-
-  totals['di_vg'] = seedDistributions(vg, [
-    { metric: 'deal_size',     min: 500,  max: 200000, buckets: 60 },
-    { metric: 'time_to_close', min: 7,    max: 180,    buckets: 60 },
-    { metric: 'nps_score',     min: -100, max: 100,    buckets: 50 },
-    { metric: 'cac_variance',  min: 50,   max: 800,    buckets: 50 },
-  ]);
-
-  totals['ev_vg'] = seedEvents(vg, [
-    { type: 'campaign_launch', name: 'Q1 Brand Campaign',          startedAt: '2025-01-06', endedAt: '2025-03-31', status: 'resolved', severity: 'info',   metadata: { spend: 85000 } },
-    { type: 'ab_test',         name: 'Landing Page Headline AB',   startedAt: '2025-02-15', endedAt: '2025-03-15', status: 'resolved', severity: 'low',    metadata: { winner: 'variant_b', lift: 0.14 } },
-    { type: 'milestone',       name: '$5M ARR Milestone',          startedAt: '2025-03-22', status: 'resolved', severity: 'info', metadata: {} },
-    { type: 'campaign_launch', name: 'Spring ABM Push',            startedAt: '2025-04-01', endedAt: '2025-06-30', status: 'resolved', severity: 'info',   metadata: { spend: 120000 } },
-    { type: 'ab_test',         name: 'Email Subject AB',           startedAt: '2025-05-01', endedAt: '2025-05-21', status: 'resolved', severity: 'low',    metadata: { winner: 'variant_a', lift: 0.09 } },
-    { type: 'incident',        name: 'Lead Attribution Bug',       startedAt: '2025-06-10', endedAt: '2025-06-12', status: 'resolved', severity: 'high',   metadata: { leads_affected: 420 } },
-    { type: 'milestone',       name: '10K Customers',              startedAt: '2025-07-14', status: 'resolved', severity: 'info', metadata: {} },
-    { type: 'campaign_launch', name: 'Q3 Retargeting Wave',        startedAt: '2025-07-01', endedAt: '2025-09-30', status: 'resolved', severity: 'info',   metadata: { spend: 65000 } },
-    { type: 'product_update',  name: 'New Pricing Tiers',          startedAt: '2025-08-15', status: 'resolved', severity: 'medium', metadata: {} },
-    { type: 'ab_test',         name: 'Pricing Page CTA AB',        startedAt: '2025-09-01', endedAt: '2025-09-21', status: 'resolved', severity: 'low',    metadata: { winner: 'variant_b', lift: 0.22 } },
-    { type: 'campaign_launch', name: 'Q4 Enterprise Push',         startedAt: '2025-10-01', endedAt: '2025-12-31', status: 'active',   severity: 'info',   metadata: { spend: 200000 } },
-    { type: 'milestone',       name: '$10M ARR Milestone',         startedAt: '2025-11-08', status: 'resolved', severity: 'info', metadata: {} },
-    { type: 'incident',        name: 'CRM Sync Outage',            startedAt: '2025-12-02', endedAt: '2025-12-02', status: 'resolved', severity: 'medium', metadata: { downtime_min: 95 } },
-  ]);
-
-  totals['gm_vg'] = seedGeoMetrics(
-    vg,
-    ['North America', 'EMEA', 'APAC', 'LATAM', 'ANZ', 'South Asia'],
-    [
-      { name: 'revenue',     base: 1200000, unit: 'USD' },
-      { name: 'conversions', base: 320,     unit: 'count' },
-    ],
-  );
-
-  // ==========================================================================
-  // 3. NeuralForge Labs (Data Science)
-  // ==========================================================================
-  const nf = companyIds['neuralforge-labs'];
-
-  totals['ts_nf'] = seedTimeSeries(nf, [
-    { name: 'accuracy',      start: 0.87,   growth: 0.005,  noise: 0.02, unit: 'ratio', segments: ['nlp', 'vision', 'tabular'] },
-    { name: 'latency',       start: 142,    growth: -0.02,  noise: 0.06, unit: 'ms',    segments: ['nlp', 'vision', 'tabular'] },
-    { name: 'throughput',    start: 4800,   growth: 0.03,   noise: 0.05, unit: 'req/s', segments: ['nlp', 'vision', 'tabular'] },
-    { name: 'training_cost', start: 28000,  growth: -0.015, noise: 0.07, unit: 'USD',   segments: ['nlp', 'vision', 'tabular'] },
-  ]);
-
-  totals['bd_nf'] = seedBreakdowns(nf, [
-    {
-      dimension: 'compute_by_model_type',
-      categories: [
-        { name: 'Transformer NLP',  base: 42000 },
-        { name: 'CNN Vision',       base: 38000 },
-        { name: 'GBM Tabular',      base: 12000 },
-        { name: 'RL Agents',        base:  9000 },
-        { name: 'Diffusion Models', base: 22000 },
-        { name: 'Fine-tune Jobs',   base: 15000 },
-      ],
-    },
-    {
-      dimension: 'errors_by_category',
-      categories: [
-        { name: 'OOM',             base: 124 },
-        { name: 'Data Format',     base:  89 },
-        { name: 'Timeout',         base:  67 },
-        { name: 'Convergence',     base:  42 },
-        { name: 'Infra Error',     base:  31 },
-      ],
-    },
-  ]);
-
-  totals['fl_nf'] = seedFlows(nf, 'data_pipeline', [
-    { source: 'Raw Storage',    target: 'Ingest Service', base: 2800000 },
-    { source: 'Ingest Service', target: 'Preprocessor',  base: 2640000 },
-    { source: 'Preprocessor',  target: 'Feature Store',  base: 2500000 },
-    { source: 'Feature Store',  target: 'Training Queue', base: 1200000 },
-    { source: 'Training Queue', target: 'Model Registry', base:  980000 },
-    { source: 'Model Registry', target: 'Serving Layer',  base:  920000 },
-    { source: 'Serving Layer',  target: 'Evaluation',     base:  880000 },
-  ]);
-
-  totals['en_nf'] = seedEntities(nf, [
-    { type: 'model',      name: 'forge-nlp-v4',         attrs: { params: '7B',   accuracy: 0.921, status: 'production' } },
-    { type: 'model',      name: 'forge-vision-v3',      attrs: { params: '1.3B', accuracy: 0.934, status: 'production' } },
-    { type: 'model',      name: 'forge-tabular-v2',     attrs: { params: '150M', accuracy: 0.889, status: 'production' } },
-    { type: 'model',      name: 'forge-nlp-v5-beta',    attrs: { params: '13B',  accuracy: 0.941, status: 'staging' } },
-    { type: 'model',      name: 'forge-diffusion-v1',   attrs: { params: '850M', accuracy: 0.0,   status: 'experimental' } },
-    { type: 'dataset',    name: 'CommonCrawl-2025',     attrs: { size_gb: 4200, records: 18000000000 } },
-    { type: 'dataset',    name: 'ImageNet-Extended',    attrs: { size_gb: 320,  records: 14000000 } },
-    { type: 'dataset',    name: 'TabBench-v2',          attrs: { size_gb: 48,   records: 42000000 } },
-    { type: 'dataset',    name: 'Customer-NER-2025',    attrs: { size_gb: 12,   records: 8500000 } },
-    { type: 'experiment', name: 'LoRA fine-tune 142',   attrs: { base: 'forge-nlp-v4',   delta_acc: 0.028 } },
-    { type: 'experiment', name: 'RLHF alignment 18',    attrs: { base: 'forge-nlp-v5-beta', delta_acc: 0.014 } },
-    { type: 'experiment', name: 'Vision backbone 7',    attrs: { base: 'forge-vision-v3', delta_acc: -0.003 } },
-    { type: 'experiment', name: 'Quantization INT8 23', attrs: { base: 'forge-tabular-v2', latency_ms: 88 } },
-    { type: 'cluster',    name: 'GPU Cluster A H100',   attrs: { gpus: 32,  util: 0.84 } },
-    { type: 'cluster',    name: 'GPU Cluster B A100',   attrs: { gpus: 64,  util: 0.71 } },
-    { type: 'cluster',    name: 'CPU Inference Farm',   attrs: { cpus: 512, util: 0.58 } },
-    { type: 'cluster',    name: 'Spot Training Pool',   attrs: { gpus: 128, util: 0.92 } },
-    { type: 'pipeline',   name: 'NLP Ingest Pipeline',  attrs: { status: 'running', lag_min: 4 } },
-  ]);
-
-  totals['di_nf'] = seedDistributions(nf, [
-    { metric: 'inference_latency', min: 10,   max: 800,  buckets: 80 },
-    { metric: 'model_accuracy',    min: 0.60, max: 0.99, buckets: 60 },
-    { metric: 'training_time_hrs', min: 0.5,  max: 72,   buckets: 60 },
-    { metric: 'gpu_utilization',   min: 0.1,  max: 1.0,  buckets: 50 },
-  ]);
-
-  totals['ev_nf'] = seedEvents(nf, [
-    { type: 'deployment',   name: 'forge-nlp-v4 to Production',   startedAt: '2025-01-20', endedAt: '2025-01-20', status: 'resolved', severity: 'info',     metadata: { model: 'forge-nlp-v4' } },
-    { type: 'training_run', name: 'NLP v5 Beta Training 1',       startedAt: '2025-02-01', endedAt: '2025-02-08', status: 'resolved', severity: 'info',     metadata: { gpu_hours: 1840, cost: 38000 } },
-    { type: 'incident',     name: 'GPU OOM in Batch Training',    startedAt: '2025-03-15', endedAt: '2025-03-15', status: 'resolved', severity: 'high',     metadata: { jobs_failed: 12 } },
-    { type: 'deployment',   name: 'forge-vision-v3 Update',       startedAt: '2025-04-10', endedAt: '2025-04-10', status: 'resolved', severity: 'info',     metadata: {} },
-    { type: 'training_run', name: 'Tabular Model Retraining',     startedAt: '2025-05-05', endedAt: '2025-05-06', status: 'resolved', severity: 'info',     metadata: { gpu_hours: 240, cost: 4800 } },
-    { type: 'incident',     name: 'Feature Store Lag Spike',      startedAt: '2025-06-22', endedAt: '2025-06-22', status: 'resolved', severity: 'medium',   metadata: { lag_minutes: 42 } },
-    { type: 'experiment',   name: 'LoRA Fine-tune 142',           startedAt: '2025-07-01', endedAt: '2025-07-03', status: 'resolved', severity: 'info',     metadata: { delta_acc: 0.028 } },
-    { type: 'deployment',   name: 'forge-nlp-v5-beta to Staging', startedAt: '2025-08-05', endedAt: '2025-08-05', status: 'resolved', severity: 'info',     metadata: {} },
-    { type: 'training_run', name: 'Diffusion Model v1 Training',  startedAt: '2025-09-10', endedAt: '2025-09-24', status: 'resolved', severity: 'medium',   metadata: { gpu_hours: 8200, cost: 164000 } },
-    { type: 'incident',     name: 'Inference API Timeout Surge',  startedAt: '2025-10-18', endedAt: '2025-10-18', status: 'resolved', severity: 'high',     metadata: { p99_ms: 4200 } },
-    { type: 'experiment',   name: 'INT8 Quantization Study 23',   startedAt: '2025-11-01', endedAt: '2025-11-07', status: 'resolved', severity: 'info',     metadata: {} },
-    { type: 'deployment',   name: 'forge-tabular-v2 Update',      startedAt: '2025-12-01', endedAt: '2025-12-01', status: 'resolved', severity: 'info',     metadata: {} },
-    { type: 'incident',     name: 'Model Registry Disk Full',     startedAt: '2025-12-10', status: 'active', severity: 'critical', metadata: { disk_pct: 98 } },
-  ]);
-
-  totals['gm_nf'] = seedGeoMetrics(
-    nf,
-    ['us-east-1', 'us-west-2', 'eu-west-1', 'ap-southeast-1', 'ap-northeast-1', 'ca-central-1'],
-    [
-      { name: 'compute_spend', base: 180000, unit: 'USD' },
-      { name: 'gpu_hours',     base: 9000,   unit: 'hours' },
-    ],
-  );
-
-  // ==========================================================================
-  // 4. CloudPulse Systems (Product/Ops)
-  // ==========================================================================
-  const cp = companyIds['cloudpulse-systems'];
-
-  totals['ts_cp'] = seedTimeSeries(cp, [
-    { name: 'uptime',         start: 0.9994,    growth: 0.00005, noise: 0.002, unit: 'ratio',  segments: ['us-east', 'us-west', 'eu-west'] },
-    { name: 'p99_latency',    start: 145,       growth: -0.015,  noise: 0.07,  unit: 'ms',     segments: ['us-east', 'us-west', 'eu-west'] },
-    { name: 'error_rate',     start: 0.0032,    growth: -0.01,   noise: 0.08,  unit: 'ratio',  segments: ['us-east', 'us-west', 'eu-west'] },
-    { name: 'requests',       start: 42000000,  growth: 0.04,    noise: 0.06,  unit: 'req/mo', segments: ['us-east', 'us-west', 'eu-west'] },
-    { name: 'sla_compliance', start: 0.972,     growth: 0.003,   noise: 0.02,  unit: 'ratio',  segments: ['us-east', 'us-west', 'eu-west'] },
-  ]);
-
-  totals['bd_cp'] = seedBreakdowns(cp, [
-    {
-      dimension: 'incidents_by_severity',
-      categories: [
-        { name: 'Critical P0',  base:   3 },
-        { name: 'High P1',      base:  14 },
-        { name: 'Medium P2',    base:  52 },
-        { name: 'Low P3',       base: 138 },
-        { name: 'Info',         base: 312 },
-      ],
-    },
-    {
-      dimension: 'traffic_by_endpoint',
-      categories: [
-        { name: '/api/metrics',    base: 18200000 },
-        { name: '/api/events',     base: 12400000 },
-        { name: '/api/logs',       base:  9800000 },
-        { name: '/api/alerts',     base:  5100000 },
-        { name: '/api/dashboards', base:  3600000 },
-        { name: '/health',         base:  8900000 },
-      ],
-    },
-  ]);
-
-  totals['fl_cp'] = seedFlows(cp, 'request_routing', [
-    { source: 'Internet',        target: 'CDN',             base: 58000000 },
-    { source: 'CDN',             target: 'Load Balancer',   base: 54000000 },
-    { source: 'Load Balancer',   target: 'API Gateway',     base: 52000000 },
-    { source: 'API Gateway',     target: 'Auth Service',    base: 52000000 },
-    { source: 'API Gateway',     target: 'Metrics Service', base: 18000000 },
-    { source: 'API Gateway',     target: 'Events Service',  base: 12000000 },
-    { source: 'Metrics Service', target: 'TimeSeries DB',   base: 18000000 },
-    { source: 'Events Service',  target: 'Event Store',     base: 12000000 },
-  ]);
-
-  totals['en_cp'] = seedEntities(cp, [
-    { type: 'service',  name: 'Metrics Ingestion API',  attrs: { p99_ms: 82,  rps: 12000, sla: 0.999 } },
-    { type: 'service',  name: 'Event Stream Processor', attrs: { p99_ms: 45,  rps: 8000,  sla: 0.999 } },
-    { type: 'service',  name: 'Log Aggregator',         attrs: { p99_ms: 120, rps: 6500,  sla: 0.995 } },
-    { type: 'service',  name: 'Alert Engine',           attrs: { p99_ms: 35,  rps: 3200,  sla: 0.9999 } },
-    { type: 'service',  name: 'Dashboard API',          attrs: { p99_ms: 240, rps: 1800,  sla: 0.99 } },
-    { type: 'cluster',  name: 'us-east-1 Primary',      attrs: { nodes: 24, cpu_util: 0.62 } },
-    { type: 'cluster',  name: 'us-west-2 Secondary',    attrs: { nodes: 16, cpu_util: 0.48 } },
-    { type: 'cluster',  name: 'eu-west-1 Edge',         attrs: { nodes: 12, cpu_util: 0.55 } },
-    { type: 'cluster',  name: 'ap-southeast-1 DR',      attrs: { nodes: 8,  cpu_util: 0.32 } },
-    { type: 'alert',    name: 'P99 Latency Breach',     attrs: { threshold_ms: 500 } },
-    { type: 'alert',    name: 'Error Rate Spike',       attrs: { threshold_pct: 1.0 } },
-    { type: 'alert',    name: 'Disk Usage Warning',     attrs: { threshold_pct: 80 } },
-    { type: 'alert',    name: 'SLA Breach Risk',        attrs: { threshold_pct: 97 } },
-    { type: 'customer', name: 'Acme Corp',              attrs: { tier: 'enterprise', seats: 2400 } },
-    { type: 'customer', name: 'TechStartup Inc',        attrs: { tier: 'pro',        seats: 85 } },
-    { type: 'customer', name: 'DataCo LLC',             attrs: { tier: 'enterprise', seats: 1200 } },
-    { type: 'customer', name: 'FinanceHouse AG',        attrs: { tier: 'enterprise', seats: 3100 } },
-    { type: 'customer', name: 'RetailChain Ltd',        attrs: { tier: 'pro',        seats: 420 } },
-  ]);
-
-  totals['di_cp'] = seedDistributions(cp, [
-    { metric: 'response_time_ms',   min: 5,    max: 2000,  buckets: 80, segments: ['us-east', 'us-west', 'eu-west'] },
-    { metric: 'error_code_freq',    min: 0,    max: 500,   buckets: 60 },
-    { metric: 'request_size_bytes', min: 128,  max: 65536, buckets: 60 },
-    { metric: 'uptime_monthly',     min: 0.99, max: 1.0,   buckets: 50 },
-  ]);
-
-  totals['ev_cp'] = seedEvents(cp, [
-    { type: 'deployment',  name: 'Metrics API v4.2 Release',    startedAt: '2025-01-15', endedAt: '2025-01-15', status: 'resolved', severity: 'info',     metadata: { version: '4.2.0' } },
-    { type: 'incident',    name: 'us-east-1 Partial Outage',    startedAt: '2025-02-08', endedAt: '2025-02-08', status: 'resolved', severity: 'critical', metadata: { downtime_min: 14, affected: 320 } },
-    { type: 'maintenance', name: 'DB Index Rebuild',            startedAt: '2025-03-02', endedAt: '2025-03-02', status: 'resolved', severity: 'medium',   metadata: {} },
-    { type: 'deployment',  name: 'Alert Engine v2.8 Rollout',  startedAt: '2025-04-20', endedAt: '2025-04-20', status: 'resolved', severity: 'info',     metadata: {} },
-    { type: 'incident',    name: 'Log Aggregator Memory Leak',  startedAt: '2025-05-14', endedAt: '2025-05-14', status: 'resolved', severity: 'high',     metadata: { restart_count: 3 } },
-    { type: 'maintenance', name: 'eu-west-1 Kernel Patching',  startedAt: '2025-06-07', endedAt: '2025-06-08', status: 'resolved', severity: 'low',      metadata: {} },
-    { type: 'deployment',  name: 'Dashboard API v3.1',         startedAt: '2025-07-12', endedAt: '2025-07-12', status: 'resolved', severity: 'info',     metadata: {} },
-    { type: 'incident',    name: 'CDN Cache Stampede',         startedAt: '2025-08-22', endedAt: '2025-08-22', status: 'resolved', severity: 'high',     metadata: { p99_spike_ms: 4800 } },
-    { type: 'maintenance', name: 'us-west-2 Capacity Expand',  startedAt: '2025-09-01', endedAt: '2025-09-03', status: 'resolved', severity: 'low',      metadata: { nodes_added: 8 } },
-    { type: 'deployment',  name: 'Event Stream Processor v1.9',startedAt: '2025-10-08', endedAt: '2025-10-08', status: 'resolved', severity: 'info',     metadata: {} },
-    { type: 'incident',    name: 'Alert Storm False Positives', startedAt: '2025-11-03', endedAt: '2025-11-03', status: 'resolved', severity: 'medium',   metadata: { alerts_fired: 1240 } },
-    { type: 'deployment',  name: 'Metrics Ingestion v4.5',     startedAt: '2025-12-10', endedAt: '2025-12-10', status: 'resolved', severity: 'info',     metadata: {} },
-    { type: 'maintenance', name: 'Year-End Capacity Review',   startedAt: '2025-12-20', endedAt: '2025-12-22', status: 'active',   severity: 'low',      metadata: {} },
-  ]);
-
-  totals['gm_cp'] = seedGeoMetrics(
-    cp,
-    ['us-east-1', 'us-west-2', 'eu-west-1', 'ap-southeast-1', 'ap-northeast-1', 'sa-east-1'],
-    [
-      { name: 'p99_latency',  base: 145,      unit: 'ms' },
-      { name: 'requests',     base: 14000000, unit: 'count' },
-      { name: 'error_rate',   base: 0.0028,   unit: 'ratio' },
-    ],
-  );
-
-  // -- Print summary ----------------------------------------------------------
-  let grandTotal = 0;
-  for (const v of Object.values(totals)) {
-    grandTotal += v;
+  const companies = db.prepare('SELECT id, name FROM companies').all() as { id: number; name: string }[];
+  for (const c of companies) {
+    const { cnt } = db.prepare('SELECT COUNT(*) as cnt FROM time_series WHERE company_id = ?').get(c.id) as { cnt: number };
+    const nullSeg = db.prepare('SELECT COUNT(DISTINCT metric) as cnt FROM time_series WHERE company_id = ? AND segment IS NULL').get(c.id) as { cnt: number };
+    console.log('  ' + c.name + ': ' + cnt + ' ts rows, ' + nullSeg.cnt + ' metrics with null-segment');
   }
-  console.log('Seed complete. Row counts per table-company key:');
-  for (const [k, v] of Object.entries(totals)) {
-    console.log(`  ${k}: ${v}`);
-  }
-  console.log('Grand total (non-company rows):', grandTotal);
-});
 
-seed();
-db.close();
-console.log(`demo.db written to ${DB_PATH}`);
+  db.close();
+  console.log('\nDone in ' + ((Date.now() - t0) / 1000).toFixed(1) + 's -> ' + DB_PATH);
+}
+
+main().catch(err => { console.error(err); process.exit(1); });

@@ -122,6 +122,8 @@ html, body, #root {
   align-items: center;
   gap: 12px;
   flex-shrink: 0;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--border);
 }
 
 .query-display {
@@ -871,8 +873,7 @@ cpk-web-inspector {
 }
 
 [data-theme="obsidian"] .compositor-header {
-  border-bottom: 1px solid rgba(232, 179, 65, 0.15);
-  padding-bottom: 10px;
+  border-bottom-color: rgba(232, 179, 65, 0.2);
 }
 
 [data-theme="obsidian"] .panel-frame {
@@ -929,8 +930,7 @@ cpk-web-inspector {
 }
 
 [data-theme="phosphor"] .compositor-header {
-  border-bottom: 1px solid rgba(0, 255, 135, 0.12);
-  padding-bottom: 10px;
+  border-bottom-color: rgba(0, 255, 135, 0.15);
 }
 
 [data-theme="phosphor"] .panel-frame {

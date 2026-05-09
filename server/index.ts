@@ -86,6 +86,7 @@ app.use(copilotHandler);
 // ── Start ────────────────────────────────────────────────────────────────
 app.listen(PORT, () => {
   console.log(`Control Room server on http://localhost:${PORT}`);
+  console.log(`  DEMO_MODE: ${process.env.DEMO_MODE ?? 'off'}`);
   console.log(`  AG-UI agent: POST http://localhost:${PORT}/api/agent`);
   console.log(`  CopilotKit:  POST http://localhost:${PORT}/copilotkit`);
   console.log(`  Companies:   GET  http://localhost:${PORT}/api/companies`);
