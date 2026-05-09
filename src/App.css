@@ -27,8 +27,6 @@
   --green: #00dfa2;
   --yellow: #ffd43b;
   --red: #ff4f6d;
-  --radius: 14px;
-  --radius-sm: 8px;
   --accent-glow: rgba(0, 212, 255, 0.15);
   --accent-glow-strong: rgba(0, 212, 255, 0.35);
 }
@@ -44,9 +42,6 @@
   --green: #4ade80;
   --yellow: #fbbf24;
   --red: #f87171;
-  --font: 'DM Sans', system-ui, -apple-system, sans-serif;
-  --radius: 6px;
-  --radius-sm: 3px;
   --accent-glow: rgba(232, 179, 65, 0.15);
   --accent-glow-strong: rgba(232, 179, 65, 0.35);
 }
@@ -62,8 +57,6 @@
   --green: #22c55e;
   --yellow: #facc15;
   --red: #ef4444;
-  --radius: 8px;
-  --radius-sm: 4px;
   --accent-glow: rgba(0, 255, 135, 0.15);
   --accent-glow-strong: rgba(0, 255, 135, 0.35);
 }

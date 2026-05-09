@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react';
-import { CopilotKit } from '@copilotkit/react-core';
+import { CopilotKit, useCopilotReadable } from '@copilotkit/react-core';
 import { CopilotSidebar } from '@copilotkit/react-ui';
 import '@copilotkit/react-ui/styles.css';
 import CompositorGrid from './components/CompositorGrid';
@@ -18,6 +18,19 @@ const THEMES: { id: Theme; label: string; accent: string }[] = [
 
 function ControlRoomApp() {
   const { state, liveState, setCompany, runs, activeRunId, selectRun } = useControlRoom();
+
+  useCopilotReadable({
+    description: 'Current dashboard state including active company, pipeline stage, agent statuses, and quality scores',
+    value: {
+      company: state.company,
+      stage: state.stage,
+      agents: state.agents.map(a => ({ id: a.agentId, viz: a.vizType, status: a.status, pqi: a.bestPqi })),
+      synthesis: state.synthesis,
+      dqi: state.dqi,
+      wallClockMs: state.wallClockMs,
+    },
+  });
+
   const [theme, setTheme] = useState<Theme>(() =>
     (localStorage.getItem('control-room-theme') as Theme) || 'deep-space'
   );
