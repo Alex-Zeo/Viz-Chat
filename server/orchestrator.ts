@@ -638,6 +638,10 @@ export async function runOrchestrator(
     emit({ type: 'STEP_FINISHED', stepName: 'verify' });
   }
 
+  if (dqi) {
+    emitStageTool(emit, 'verify', `DQI: ${dqi.score.toFixed(2)}`);
+  }
+
   // STAGE 7: ANSWER
   state.stage = 'answering';
   emitSnapshot();

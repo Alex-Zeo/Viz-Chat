@@ -65,7 +65,7 @@ function configHash(config: object): string {
   return createHash('md5').update(JSON.stringify(config)).digest('hex').slice(0, 12);
 }
 
-function structuralFingerprint(config: object): string {
+export function structuralFingerprint(config: object): string {
   const c = config as Record<string, unknown>;
   const skeleton: Record<string, unknown> = {};
 
@@ -96,7 +96,7 @@ function structuralFingerprint(config: object): string {
   return createHash('md5').update(JSON.stringify(skeleton)).digest('hex').slice(0, 12);
 }
 
-interface IterationDiagnostics {
+export interface IterationDiagnostics {
   agentId: string;
   iteration: number;
   pqi: number;
@@ -108,7 +108,7 @@ interface IterationDiagnostics {
   typeCompliant: boolean;
 }
 
-function buildDiagnostics(
+export function buildDiagnostics(
   agentId: string,
   iteration: number,
   eval_: PanelEval,
@@ -130,7 +130,7 @@ function buildDiagnostics(
   };
 }
 
-function escalateFixes(fixes: string[], previousFixes: string[], spec: AgentSpec): string[] {
+export function escalateFixes(fixes: string[], previousFixes: string[], spec: AgentSpec): string[] {
   const repeated = fixes.filter(f => previousFixes.includes(f));
   if (repeated.length === 0) return fixes;
 
@@ -187,7 +187,6 @@ export async function runRalphLoop(
     ({ config: currentConfig, typeCompliant: lastTypeCompliant } = await generateConfig(spec));
 
     for (let typeRetry = 0; !lastTypeCompliant && typeRetry < MAX_TYPE_REJECTIONS; typeRetry++) {
-      emitMessage(emit, `${agentId} type retry ${typeRetry + 1}/${MAX_TYPE_REJECTIONS}: wrong series type. Regenerating.`, toolEmitters, agentId);
       ({ config: currentConfig, typeCompliant: lastTypeCompliant } = await generateConfig(
         spec,
         [`CRITICAL: series[].type MUST be "${vizType.echartsType}". Your previous output used a different type. Fix this.`],
@@ -196,7 +195,6 @@ export async function runRalphLoop(
     }
 
     if (!lastTypeCompliant) {
-      emitMessage(emit, `${agentId}: type retries exhausted. Using deterministic fallback.`, toolEmitters, agentId);
       currentConfig = buildFallbackConfig(spec);
       lastTypeCompliant = true;
     }
@@ -212,11 +210,10 @@ export async function runRalphLoop(
       });
 
       const hash = structuralFingerprint(currentConfig!);
-      if (seenHashes.has(hash)) {
+      const wasStagnant = seenHashes.has(hash);
+      if (wasStagnant) {
         stagnationCount++;
-        emitMessage(emit, `${agentId} iter ${iteration}: stagnation detected (hash ${hash} seen before, count=${stagnationCount}). Forcing redesign.`, toolEmitters, agentId);
         if (stagnationCount >= MAX_STAGNATION) {
-          emitMessage(emit, `${agentId}: max stagnation reached. Stopping early.`, toolEmitters, agentId);
           emit({ type: 'STEP_FINISHED', stepName: `${agentId}-iter-${iteration}` });
           break;
         }
@@ -258,7 +255,7 @@ export async function runRalphLoop(
         frameStore.push(agentId, frame);
         pushFrame(agentId, frame);
 
-        const domDiag = buildDiagnostics(agentId, iteration, eval_, domResult.fixes, previousFixes, seenHashes.has(structuralFingerprint(currentConfig!)));
+        const domDiag = buildDiagnostics(agentId, iteration, eval_, domResult.fixes, previousFixes, wasStagnant);
         emit({ type: 'ITERATION_DIAGNOSTICS', ...domDiag });
 
         await updateFooter(conn, iteration, MAX_ITERATIONS, eval_.pqi, eval_.pillars, 'building', domResult.fixes[0]);
@@ -267,7 +264,6 @@ export async function runRalphLoop(
           const best = frameStore.getBestFrame(agentId)!;
           currentConfig = best.echartsOption;
           await renderEChartsConfig(conn, currentConfig);
-          emitMessage(emit, `${agentId} regression detected (DOM tier, PQI ${eval_.pqi.toFixed(2)} vs best ${best.eval.pqi.toFixed(2)}). Reverting to iteration ${best.iteration}.`, toolEmitters, agentId);
           const regressionFixes = escalateFixes([...domResult.fixes, 'Try a different approach from previous attempts'], previousFixes, spec);
           previousFixes = domResult.fixes;
           ({ config: currentConfig, typeCompliant: lastTypeCompliant } = await generateConfig(spec, regressionFixes, currentConfig));
@@ -310,7 +306,7 @@ export async function runRalphLoop(
       frameStore.push(agentId, frame);
       pushFrame(agentId, frame);
 
-      const visionDiag = buildDiagnostics(agentId, iteration, eval_, eval_.fixes, previousFixes, false);
+      const visionDiag = buildDiagnostics(agentId, iteration, eval_, eval_.fixes, previousFixes, wasStagnant);
       emit({ type: 'ITERATION_DIAGNOSTICS', ...visionDiag });
 
       await updateFooter(conn, iteration, MAX_ITERATIONS, eval_.pqi, eval_.pillars, 'building', eval_.fixes[0]);
@@ -324,19 +320,11 @@ export async function runRalphLoop(
         currentFix: eval_.fixes[0],
       });
 
-      emitMessage(
-        emit,
-        `${agentId} iter ${iteration}: PQI=${eval_.pqi.toFixed(2)} [Q=${eval_.pillars.Q.toFixed(1)} D=${eval_.pillars.D.toFixed(1)} F=${eval_.pillars.F.toFixed(1)} I=${eval_.pillars.I.toFixed(1)} A=${eval_.pillars.A.toFixed(1)} P=${eval_.pillars.P.toFixed(1)}]${lastTypeCompliant ? '' : ' ⚠ TYPE MISMATCH'}`,
-        toolEmitters,
-        agentId,
-      );
-
       const allPillarsAboveMin = Object.values(eval_.pillars).every((v) => v >= MIN_PILLAR);
       if (eval_.pqi >= CONVERGENCE_PQI && allPillarsAboveMin) {
         converged = true;
         await updateFooter(conn, iteration, MAX_ITERATIONS, eval_.pqi, eval_.pillars, 'converged');
         updateAgentState(agentId, { status: 'converged' });
-        emitMessage(emit, `${agentId} CONVERGED at iteration ${iteration} with PQI ${eval_.pqi.toFixed(2)}`, toolEmitters, agentId);
         emit({ type: 'STEP_FINISHED', stepName: `${agentId}-iter-${iteration}` });
         break;
       }
@@ -345,7 +333,6 @@ export async function runRalphLoop(
         const best = frameStore.getBestFrame(agentId)!;
         currentConfig = best.echartsOption;
         await renderEChartsConfig(conn, currentConfig);
-        emitMessage(emit, `${agentId} regression detected (${eval_.pqi.toFixed(2)} vs best ${best.eval.pqi.toFixed(2)}). Reverting to iteration ${best.iteration}.`, toolEmitters, agentId);
         const visionRegressionFixes = escalateFixes([...eval_.fixes, 'Try a different approach from previous attempts'], previousFixes, spec);
         previousFixes = eval_.fixes;
         ({ config: currentConfig, typeCompliant: lastTypeCompliant } = await generateConfig(spec, visionRegressionFixes, currentConfig));
@@ -364,7 +351,6 @@ export async function runRalphLoop(
     if (!converged) {
       await renderEChartsConfig(conn, bestFrame.echartsOption);
       await updateFooter(conn, bestFrame.iteration, MAX_ITERATIONS, bestFrame.eval.pqi, bestFrame.eval.pillars, 'converged');
-      emitMessage(emit, `${agentId} did not converge. Using best frame (iteration ${bestFrame.iteration}, PQI ${bestFrame.eval.pqi.toFixed(2)}).`, toolEmitters, agentId);
       updateAgentState(agentId, { status: 'converged' });
     }
 
@@ -384,11 +370,4 @@ export async function runRalphLoop(
     }
     await disconnectAgent(conn);
   }
-}
-
-function emitMessage(emit: EmitFn, text: string, _toolEmitters?: ToolEmitters, _agentId?: string): void {
-  const messageId = uuid();
-  emit({ type: 'TEXT_MESSAGE_START', messageId, role: 'assistant' });
-  emit({ type: 'TEXT_MESSAGE_CONTENT', messageId, delta: text });
-  emit({ type: 'TEXT_MESSAGE_END', messageId });
 }

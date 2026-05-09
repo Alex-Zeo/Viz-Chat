@@ -1,21 +1,13 @@
 import puppeteer from 'puppeteer-core';
-import { v4 as uuid } from 'uuid';
 import type { EmitFn, AgentStatus, DashboardDqi } from './types.js';
 import { runInteractionTests } from './interaction-tests.js';
-import { computeDqi, formatDqiReport } from './dqi.js';
+import { computeDqi } from './dqi.js';
 import type { FrameStore } from './frame-store.js';
 
 const CHROME_URL = 'http://127.0.0.1:9222';
 const DASHBOARD_URL = 'http://localhost:5173';
 const MAX_VERIFY_CYCLES = 3;
 const DQI_THRESHOLD = 0.90;
-
-function emitMessage(emit: EmitFn, text: string): void {
-  const messageId = uuid();
-  emit({ type: 'TEXT_MESSAGE_START', messageId, role: 'assistant' });
-  emit({ type: 'TEXT_MESSAGE_CONTENT', messageId, delta: text });
-  emit({ type: 'TEXT_MESSAGE_END', messageId });
-}
 
 export async function runVerifyStage(
   agents: AgentStatus[],
@@ -27,8 +19,6 @@ export async function runVerifyStage(
     type: 'STATE_DELTA',
     delta: [{ op: 'replace' as const, path: '/stage', value: 'verifying' }],
   });
-
-  emitMessage(emit, 'VERIFY stage: auditing rendered dashboard...');
 
   const browser = await puppeteer.connect({ browserURL: CHROME_URL });
 
@@ -47,8 +37,6 @@ export async function runVerifyStage(
     await page.setViewport({ width: 1440, height: 900 });
 
     for (let cycle = 1; cycle <= MAX_VERIFY_CYCLES; cycle++) {
-      emitMessage(emit, `Verify cycle ${cycle}/${MAX_VERIFY_CYCLES}...`);
-
       // Collect console errors during this cycle
       const consoleErrors: string[] = [];
       const consoleWarnings: string[] = [];
@@ -80,13 +68,7 @@ export async function runVerifyStage(
       // Compute DQI
       const dqi = computeDqi(testSuite, agents, frameStore, renderTimeMs, cycle);
 
-      // Karpathy ratchet: DQI must not regress
-      if (bestDqi && dqi.score < bestDqi.score) {
-        emitMessage(
-          emit,
-          `Verify cycle ${cycle}: DQI ${dqi.score.toFixed(4)} regressed from ${bestDqi.score.toFixed(4)} — keeping previous best.`,
-        );
-      } else {
+      if (!bestDqi || dqi.score >= bestDqi.score) {
         bestDqi = dqi;
       }
 
@@ -99,23 +81,8 @@ export async function runVerifyStage(
         ],
       });
 
-      const report = formatDqiReport(bestDqi);
-      emitMessage(emit, report);
-
-      // Convergence check
       if (bestDqi.score >= DQI_THRESHOLD && testSuite.criticalCount === 0) {
-        emitMessage(
-          emit,
-          `VERIFY CONVERGED: DQI ${bestDqi.score.toFixed(4)} >= ${DQI_THRESHOLD}, 0 critical issues.`,
-        );
         break;
-      }
-
-      if (cycle === MAX_VERIFY_CYCLES) {
-        emitMessage(
-          emit,
-          `VERIFY: ${MAX_VERIFY_CYCLES} cycles exhausted. DQI=${bestDqi.score.toFixed(4)}, ${testSuite.criticalCount} critical, ${testSuite.highCount} high issues remain.`,
-        );
       }
     }
   } finally {
