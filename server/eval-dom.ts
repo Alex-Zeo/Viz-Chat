@@ -182,6 +182,28 @@ export function runDomEval(
     });
   }
 
+  // 11. axis-labels-diverse: category axis labels should not all be the same string
+  {
+    const axisDataMatch = html.match(/["']?data["']?\s*:\s*\[([^\]]{1,2000})\]/);
+    let pass = true;
+    let detail = 'No category axis data found or labels are diverse';
+    if (axisDataMatch) {
+      const raw = axisDataMatch[1];
+      const labels = raw.match(/["']([^"']+)["']/g)?.map(s => s.replace(/["']/g, '')) ?? [];
+      if (labels.length >= 3) {
+        const freq = new Map<string, number>();
+        for (const l of labels) freq.set(l, (freq.get(l) ?? 0) + 1);
+        const maxFreq = Math.max(...freq.values());
+        if (maxFreq / labels.length > 0.5) {
+          pass = false;
+          const repeated = [...freq.entries()].find(([, c]) => c === maxFreq)![0];
+          detail = `"${repeated}" appears ${maxFreq}/${labels.length} times (>${Math.round(50)}% identical)`;
+        }
+      }
+    }
+    checks.push({ name: 'axis-labels-diverse', pass, detail });
+  }
+
   const passCount = checks.filter((c) => c.pass).length;
   const mechanicalScore = passCount / checks.length;
 
@@ -206,6 +228,7 @@ function generateFix(checkName: string): string {
     'data-points-sufficient': 'Ensure data series has at least 3 data points',
     'no-error-markers': 'Fix errors: remove NaN/undefined values from data, resolve console errors',
     'design-tokens': 'Include CSS custom properties: --bg, --surface, --text, --font from design tokens',
+    'axis-labels-diverse': 'Your category axis repeats the same label — use a different column (e.g., period, category, segment) as the x-axis data source instead of metric name',
   };
   return fixMap[checkName] ?? `Fix: ${checkName}`;
 }

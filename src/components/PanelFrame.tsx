@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react';
 import ReactECharts from 'echarts-for-react';
 import type { AgentStatus, WireFrame } from '../../server/types';
+import { useEChartsTheme } from '../hooks/useTheme';
 
 interface Props {
   agent: AgentStatus | null;
@@ -53,6 +54,7 @@ function trimChartText(opt: any): any {
 }
 
 export default function PanelFrame({ agent, frames }: Props) {
+  const echartsTheme = useEChartsTheme();
   const isComplete =
     agent?.status === 'converged' || agent?.status === 'failed';
   const isBuilding =
@@ -102,7 +104,7 @@ export default function PanelFrame({ agent, frames }: Props) {
                 notMerge={true}
                 style={{ height: '100%', width: '100%' }}
                 opts={{ renderer: 'canvas' }}
-                theme="dark"
+                theme={echartsTheme}
               />
             ) : (
               <div className="panel-empty-content">

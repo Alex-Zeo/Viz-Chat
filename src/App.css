@@ -18,9 +18,9 @@
 
 /* ── Theme: Deep Space ─────────────────────────────────────────── */
 [data-theme="deep-space"] {
-  --bg: #06080f;
-  --surface: rgba(15, 20, 35, 0.7);
-  --border: rgba(255, 255, 255, 0.06);
+  --bg: #070b18;
+  --surface: rgba(15, 22, 45, 0.75);
+  --border: rgba(0, 212, 255, 0.12);
   --text: #e8edf5;
   --muted: #5a6580;
   --blue: #00d4ff;
@@ -35,11 +35,11 @@
 
 /* ── Theme: Obsidian ───────────────────────────────────────────── */
 [data-theme="obsidian"] {
-  --bg: #09090b;
-  --surface: #18181b;
-  --border: rgba(255, 255, 255, 0.07);
+  --bg: #1a1714;
+  --surface: #242018;
+  --border: rgba(232, 179, 65, 0.15);
   --text: #fafaf9;
-  --muted: #71717a;
+  --muted: #a8a29e;
   --blue: #e8b341;
   --green: #4ade80;
   --yellow: #fbbf24;
@@ -53,11 +53,11 @@
 
 /* ── Theme: Phosphor ───────────────────────────────────────────── */
 [data-theme="phosphor"] {
-  --bg: #0a0a0a;
-  --surface: #141414;
-  --border: #262626;
-  --text: #ededed;
-  --muted: #666666;
+  --bg: #0a120a;
+  --surface: #0f1a0f;
+  --border: rgba(0, 255, 135, 0.12);
+  --text: #d0ffd0;
+  --muted: #4a7a4a;
   --blue: #00ff87;
   --green: #22c55e;
   --yellow: #facc15;
@@ -833,8 +833,8 @@ cpk-web-inspector {
 /* ── Deep Space: glassmorphism ─────────────────────────────────── */
 [data-theme="deep-space"] #root {
   background:
-    radial-gradient(ellipse at 20% 50%, rgba(0, 212, 255, 0.04) 0%, transparent 60%),
-    radial-gradient(ellipse at 80% 20%, rgba(0, 223, 162, 0.03) 0%, transparent 60%),
+    radial-gradient(ellipse at 20% 50%, rgba(0, 212, 255, 0.08) 0%, transparent 60%),
+    radial-gradient(ellipse at 80% 20%, rgba(0, 100, 255, 0.06) 0%, transparent 60%),
     var(--bg);
 }
 
@@ -872,7 +872,8 @@ cpk-web-inspector {
 /* ── Obsidian: warm, premium, gold-accented ───────────────────── */
 [data-theme="obsidian"] #root {
   background:
-    radial-gradient(ellipse at 50% 0%, rgba(232, 179, 65, 0.06) 0%, transparent 50%),
+    radial-gradient(ellipse at 50% 0%, rgba(232, 179, 65, 0.08) 0%, transparent 50%),
+    radial-gradient(ellipse at 80% 80%, rgba(180, 120, 40, 0.05) 0%, transparent 50%),
     var(--bg);
 }
 
@@ -897,8 +898,8 @@ cpk-web-inspector {
 }
 
 [data-theme="obsidian"] .sidebar-area {
-  background: #111113;
-  border-left-color: rgba(232, 179, 65, 0.12);
+  background: #1e1b16;
+  border-left-color: rgba(232, 179, 65, 0.2);
 }
 
 [data-theme="obsidian"] .run-history__header {
@@ -906,8 +907,8 @@ cpk-web-inspector {
 }
 
 [data-theme="obsidian"] .status-bar {
-  background: #111113;
-  border-top-color: rgba(232, 179, 65, 0.12);
+  background: #1e1b16;
+  border-top-color: rgba(232, 179, 65, 0.2);
 }
 
 [data-theme="obsidian"] .stage-badge[data-stage="done"] {
@@ -927,10 +928,10 @@ cpk-web-inspector {
       0deg,
       transparent,
       transparent 2px,
-      rgba(0, 255, 135, 0.015) 2px,
-      rgba(0, 255, 135, 0.015) 4px
+      rgba(0, 255, 135, 0.03) 2px,
+      rgba(0, 255, 135, 0.03) 4px
     ),
-    radial-gradient(ellipse at 50% 50%, rgba(0, 255, 135, 0.04) 0%, transparent 70%),
+    radial-gradient(ellipse at 50% 50%, rgba(0, 255, 135, 0.07) 0%, transparent 70%),
     var(--bg);
 }
 
@@ -953,13 +954,13 @@ cpk-web-inspector {
 }
 
 [data-theme="phosphor"] .sidebar-area {
-  background: #111111;
-  border-left-color: rgba(0, 255, 135, 0.1);
+  background: #0d160d;
+  border-left-color: rgba(0, 255, 135, 0.18);
 }
 
 [data-theme="phosphor"] .status-bar {
-  background: #0e0e0e;
-  border-top-color: rgba(0, 255, 135, 0.1);
+  background: #0d160d;
+  border-top-color: rgba(0, 255, 135, 0.18);
 }
 
 [data-theme="phosphor"] .stage-badge[data-stage="done"] {

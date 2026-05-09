@@ -26,6 +26,7 @@
     "@google/genai": "^1.51.0",
     "better-sqlite3": "^11.0.0",
     "cors": "^2.8.5",
+    "csv-parse": "^6.2.1",
     "echarts": "^5.6.0",
     "echarts-for-react": "^3.0.6",
     "express": "^5.0.0",

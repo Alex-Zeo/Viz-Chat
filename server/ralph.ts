@@ -96,6 +96,61 @@ function structuralFingerprint(config: object): string {
   return createHash('md5').update(JSON.stringify(skeleton)).digest('hex').slice(0, 12);
 }
 
+interface IterationDiagnostics {
+  agentId: string;
+  iteration: number;
+  pqi: number;
+  mechanicalScore: number;
+  tier: string;
+  structuralStagnation: boolean;
+  fixesRepeated: boolean;
+  repeatedFixCount: number;
+  typeCompliant: boolean;
+}
+
+function buildDiagnostics(
+  agentId: string,
+  iteration: number,
+  eval_: PanelEval,
+  currentFixes: string[],
+  prevFixes: string[],
+  structuralStagnation: boolean,
+): IterationDiagnostics {
+  const repeated = currentFixes.filter(f => prevFixes.includes(f));
+  return {
+    agentId,
+    iteration,
+    pqi: eval_.pqi,
+    mechanicalScore: eval_.mechanicalScore,
+    tier: eval_.tier,
+    structuralStagnation,
+    fixesRepeated: repeated.length > 0,
+    repeatedFixCount: repeated.length,
+    typeCompliant: eval_.typeCompliant ?? true,
+  };
+}
+
+function escalateFixes(fixes: string[], previousFixes: string[], spec: AgentSpec): string[] {
+  const repeated = fixes.filter(f => previousFixes.includes(f));
+  if (repeated.length === 0) return fixes;
+
+  const rows = Array.isArray(spec.dataSlice)
+    ? (spec.dataSlice as Record<string, unknown>[])
+    : [];
+  const sampleRow = rows[0] ?? {};
+  const columns = Object.keys(sampleRow).filter(k => k !== 'company_id' && k !== 'id');
+
+  const escalation = [
+    `WARNING: These fixes were already given last iteration but NOT addressed: ${repeated.join('; ')}`,
+    `Available data columns: ${columns.join(', ')}`,
+    `Use a TEXT/category column (e.g., ${columns.find(k => typeof sampleRow[k] === 'string') ?? 'category'}) for xAxis.data`,
+    `Use a numeric column (e.g., ${columns.find(k => typeof sampleRow[k] === 'number') ?? 'value'}) for series[].data`,
+    'You MUST produce a DIFFERENT chart structure from your last output.',
+  ];
+
+  return [...fixes.filter(f => !repeated.includes(f)), ...escalation];
+}
+
 export type AgentStateUpdater = (agentId: string, update: Partial<AgentStatus>) => void;
 export type FramePusher = (agentId: string, frame: Frame) => void;
 
@@ -114,6 +169,7 @@ export async function runRalphLoop(
   let lastTypeCompliant = false;
   const seenHashes = new Set<string>();
   let stagnationCount = 0;
+  let previousFixes: string[] = [];
 
   const conn = await connectAgent(agentId);
   let toolCallStarted = false;
@@ -128,17 +184,21 @@ export async function runRalphLoop(
       toolCallStarted = true;
     }
 
-    let typeRejections = 0;
     ({ config: currentConfig, typeCompliant: lastTypeCompliant } = await generateConfig(spec));
 
-    if (!lastTypeCompliant) {
-      typeRejections++;
-      emitMessage(emit, `${agentId} initial config rejected: wrong series type. Regenerating (${typeRejections}/${MAX_TYPE_REJECTIONS}).`, toolEmitters, agentId);
+    for (let typeRetry = 0; !lastTypeCompliant && typeRetry < MAX_TYPE_REJECTIONS; typeRetry++) {
+      emitMessage(emit, `${agentId} type retry ${typeRetry + 1}/${MAX_TYPE_REJECTIONS}: wrong series type. Regenerating.`, toolEmitters, agentId);
       ({ config: currentConfig, typeCompliant: lastTypeCompliant } = await generateConfig(
         spec,
         [`CRITICAL: series[].type MUST be "${vizType.echartsType}". Your previous output used a different type. Fix this.`],
         currentConfig!,
       ));
+    }
+
+    if (!lastTypeCompliant) {
+      emitMessage(emit, `${agentId}: type retries exhausted. Using deterministic fallback.`, toolEmitters, agentId);
+      currentConfig = buildFallbackConfig(spec);
+      lastTypeCompliant = true;
     }
 
     for (let iteration = 1; iteration <= MAX_ITERATIONS; iteration++) {
@@ -150,24 +210,6 @@ export async function runRalphLoop(
         maxIterations: MAX_ITERATIONS,
         typeCompliant: lastTypeCompliant,
       });
-
-      if (!lastTypeCompliant && typeRejections < MAX_TYPE_REJECTIONS) {
-        typeRejections++;
-        emitMessage(emit, `${agentId} iter ${iteration}: wrong series type. Rejecting and regenerating (${typeRejections}/${MAX_TYPE_REJECTIONS}).`, toolEmitters, agentId);
-        ({ config: currentConfig, typeCompliant: lastTypeCompliant } = await generateConfig(
-          spec,
-          [`CRITICAL: series[].type MUST be "${vizType.echartsType}". You keep producing the wrong type. This is iteration ${iteration} — get it right.`],
-          currentConfig!,
-        ));
-        emit({ type: 'STEP_FINISHED', stepName: `${agentId}-iter-${iteration}` });
-        continue;
-      }
-
-      if (!lastTypeCompliant) {
-        emitMessage(emit, `${agentId} iter ${iteration}: type rejection budget exhausted (${MAX_TYPE_REJECTIONS}/${MAX_TYPE_REJECTIONS}). Using deterministic fallback.`, toolEmitters, agentId);
-        currentConfig = buildFallbackConfig(spec);
-        lastTypeCompliant = true;
-      }
 
       const hash = structuralFingerprint(currentConfig!);
       if (seenHashes.has(hash)) {
@@ -216,6 +258,9 @@ export async function runRalphLoop(
         frameStore.push(agentId, frame);
         pushFrame(agentId, frame);
 
+        const domDiag = buildDiagnostics(agentId, iteration, eval_, domResult.fixes, previousFixes, seenHashes.has(structuralFingerprint(currentConfig!)));
+        emit({ type: 'ITERATION_DIAGNOSTICS', ...domDiag });
+
         await updateFooter(conn, iteration, MAX_ITERATIONS, eval_.pqi, eval_.pillars, 'building', domResult.fixes[0]);
 
         if (frameStore.hasRegression(agentId, REGRESSION_THRESHOLD)) {
@@ -223,10 +268,14 @@ export async function runRalphLoop(
           currentConfig = best.echartsOption;
           await renderEChartsConfig(conn, currentConfig);
           emitMessage(emit, `${agentId} regression detected (DOM tier, PQI ${eval_.pqi.toFixed(2)} vs best ${best.eval.pqi.toFixed(2)}). Reverting to iteration ${best.iteration}.`, toolEmitters, agentId);
-          ({ config: currentConfig, typeCompliant: lastTypeCompliant } = await generateConfig(spec, [...domResult.fixes, 'Try a different approach from previous attempts'], currentConfig));
+          const regressionFixes = escalateFixes([...domResult.fixes, 'Try a different approach from previous attempts'], previousFixes, spec);
+          previousFixes = domResult.fixes;
+          ({ config: currentConfig, typeCompliant: lastTypeCompliant } = await generateConfig(spec, regressionFixes, currentConfig));
         } else {
           updateAgentState(agentId, { status: 'fixing' });
-          ({ config: currentConfig, typeCompliant: lastTypeCompliant } = await generateConfig(spec, domResult.fixes, currentConfig!));
+          const escalated = escalateFixes(domResult.fixes, previousFixes, spec);
+          previousFixes = domResult.fixes;
+          ({ config: currentConfig, typeCompliant: lastTypeCompliant } = await generateConfig(spec, escalated, currentConfig!));
         }
 
         emit({ type: 'STEP_FINISHED', stepName: `${agentId}-iter-${iteration}` });
@@ -261,6 +310,9 @@ export async function runRalphLoop(
       frameStore.push(agentId, frame);
       pushFrame(agentId, frame);
 
+      const visionDiag = buildDiagnostics(agentId, iteration, eval_, eval_.fixes, previousFixes, false);
+      emit({ type: 'ITERATION_DIAGNOSTICS', ...visionDiag });
+
       await updateFooter(conn, iteration, MAX_ITERATIONS, eval_.pqi, eval_.pillars, 'building', eval_.fixes[0]);
 
       const bestFrame = frameStore.getBestFrame(agentId);
@@ -294,9 +346,13 @@ export async function runRalphLoop(
         currentConfig = best.echartsOption;
         await renderEChartsConfig(conn, currentConfig);
         emitMessage(emit, `${agentId} regression detected (${eval_.pqi.toFixed(2)} vs best ${best.eval.pqi.toFixed(2)}). Reverting to iteration ${best.iteration}.`, toolEmitters, agentId);
-        ({ config: currentConfig, typeCompliant: lastTypeCompliant } = await generateConfig(spec, [...eval_.fixes, 'Try a different approach from previous attempts'], currentConfig));
+        const visionRegressionFixes = escalateFixes([...eval_.fixes, 'Try a different approach from previous attempts'], previousFixes, spec);
+        previousFixes = eval_.fixes;
+        ({ config: currentConfig, typeCompliant: lastTypeCompliant } = await generateConfig(spec, visionRegressionFixes, currentConfig));
       } else {
-        ({ config: currentConfig, typeCompliant: lastTypeCompliant } = await generateConfig(spec, eval_.fixes, currentConfig!));
+        const visionFixes = escalateFixes(eval_.fixes, previousFixes, spec);
+        previousFixes = eval_.fixes;
+        ({ config: currentConfig, typeCompliant: lastTypeCompliant } = await generateConfig(spec, visionFixes, currentConfig!));
       }
 
       emit({ type: 'STEP_FINISHED', stepName: `${agentId}-iter-${iteration}` });

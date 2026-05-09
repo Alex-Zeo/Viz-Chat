@@ -304,6 +304,14 @@ function emitText(emit: EmitFn, text: string): void {
   emit({ type: 'TEXT_MESSAGE_END', messageId });
 }
 
+function emitStageTool(emit: EmitFn, stageName: string, summary: string): void {
+  const toolCallId = uuid();
+  emit({ type: 'TOOL_CALL_START', toolCallId, toolCallName: stageName });
+  emit({ type: 'TOOL_CALL_ARGS', toolCallId, delta: JSON.stringify({ summary }) });
+  emit({ type: 'TOOL_CALL_END', toolCallId });
+  emit({ type: 'TOOL_CALL_RESULT', toolCallId, messageId: uuid(), content: summary, role: 'tool' });
+}
+
 // ── Local query parser (no LLM call) ─────────────────────────────────────
 function parseQueryLocal(query: string): ParsedQuery {
   const lower = query.toLowerCase();
@@ -449,9 +457,10 @@ export async function runOrchestrator(
   // STAGE 1: PARSE
   emit({ type: 'STEP_STARTED', stepName: 'parse' });
   const parsed = parseQueryLocal(query);
-  emitText(
+  emitStageTool(
     emit,
-    `Analyzing your question: "${query}"...\nFound intents: ${parsed.intents.join(', ')}. Entities: ${parsed.entities.length > 0 ? parsed.entities.join(', ') : 'none detected'}.`,
+    'parse',
+    `Analyzing: "${query}" — intents: ${parsed.intents.join(', ')}, entities: ${parsed.entities.length > 0 ? parsed.entities.join(', ') : 'none detected'}`,
   );
   emit({ type: 'STEP_FINISHED', stepName: 'parse' });
 
@@ -466,7 +475,7 @@ export async function runOrchestrator(
   if (profile.timeRange) {
     probeText += ` Time range: ${profile.timeRange.start} to ${profile.timeRange.end}.`;
   }
-  emitText(emit, probeText);
+  emitStageTool(emit, 'probe', probeText);
   emit({ type: 'STEP_FINISHED', stepName: 'probe' });
 
   // STAGE 3: RANK
@@ -475,9 +484,10 @@ export async function runOrchestrator(
   emit({ type: 'STEP_STARTED', stepName: 'rank' });
   const baseRanked = rankVizTypes(parsed, profile, undefined, 4);
   const ranked = promoteVizTypes(baseRanked, profile, parsed);
-  emitText(
+  emitStageTool(
     emit,
-    `Ranked visualizations:\n${ranked.map((r, i) => `${i + 1}. ${r.vizType.name} (score: ${r.total.toFixed(2)})`).join('\n')}`,
+    'rank',
+    `Ranked: ${ranked.map((r, i) => `${i + 1}. ${r.vizType.name} (${r.total.toFixed(2)})`).join(', ')}`,
   );
   emit({ type: 'STEP_FINISHED', stepName: 'rank' });
 
@@ -534,9 +544,10 @@ export async function runOrchestrator(
   for (const s of specs) state.frames[s.agentId] = [];
   emitSnapshot();
 
-  emitText(
+  emitStageTool(
     emit,
-    `Assigned ${specs.length} agents:\n${specs.map((s) => `- ${s.agentId}: ${s.vizType.name}`).join('\n')}`,
+    'assign',
+    `Assigned ${specs.length} agents: ${specs.map((s) => `${s.agentId} → ${s.vizType.name}`).join(', ')}`,
   );
   emit({ type: 'STEP_FINISHED', stepName: 'assign' });
 
@@ -561,7 +572,7 @@ export async function runOrchestrator(
     emitSnapshot();
   }
 
-  emitText(emit, `Spawning 4 agents to build visualizations...`);
+  emitStageTool(emit, 'build', 'Spawning 4 panel agents...');
 
   const toolEmitters = createToolEmitters(emit);
 
@@ -609,9 +620,10 @@ export async function runOrchestrator(
       }),
     });
     emit({ type: 'TOOL_CALL_END', toolCallId });
+    emit({ type: 'TOOL_CALL_RESULT', toolCallId, messageId: uuid(), content: `Panel ${spec.agentId} rendered`, role: 'tool' });
   }
 
-  emitText(emit, `All panels composed. ${results.filter(Boolean).length}/4 agents completed successfully.`);
+  emitStageTool(emit, 'compose', `${results.filter(Boolean).length}/4 panels composed`);
   emit({ type: 'STEP_FINISHED', stepName: 'compose' });
 
   // STAGE 6.5: VERIFY

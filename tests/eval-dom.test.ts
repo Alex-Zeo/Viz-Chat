@@ -61,8 +61,25 @@ describe('DOM Eval', () => {
     });
   });
 
-  it('returns exactly 10 checks', () => {
+  it('returns exactly 11 checks', () => {
     const result = runDomEval(GOOD_HTML);
-    expect(result.checks.length).toBe(10);
+    expect(result.checks.length).toBe(11);
+  });
+
+  it('passes axis-labels-diverse when labels are unique', () => {
+    const result = runDomEval(GOOD_HTML);
+    const check = result.checks.find(c => c.name === 'axis-labels-diverse');
+    expect(check?.pass).toBe(true);
+  });
+
+  it('fails axis-labels-diverse when same label repeated', () => {
+    const repeatedHtml = GOOD_HTML.replace(
+      "data: ['Jan', 'Feb', 'Mar', 'Apr', 'May']",
+      "data: ['AUM', 'AUM', 'AUM', 'AUM', 'AUM']",
+    );
+    const result = runDomEval(repeatedHtml);
+    const check = result.checks.find(c => c.name === 'axis-labels-diverse');
+    expect(check?.pass).toBe(false);
+    expect(check?.detail).toContain('AUM');
   });
 });
