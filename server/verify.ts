@@ -20,7 +20,20 @@ export async function runVerifyStage(
     delta: [{ op: 'replace' as const, path: '/stage', value: 'verifying' }],
   });
 
-  const browser = await puppeteer.connect({ browserURL: CHROME_URL });
+  let browser;
+  try {
+    browser = await puppeteer.connect({ browserURL: CHROME_URL });
+  } catch {
+    const fallback: DashboardDqi = {
+      score: 0,
+      dimensions: { completeness: 0, accuracy: 0, fidelity: 0, consistency: 0, interactivity: 0, consoleHealth: 1, performance: 0 },
+      cycle: 0,
+      issues: [{ id: 'no-chrome', severity: 'HIGH', category: 'performance', element: 'Chrome CDP', symptom: 'Chrome not reachable on port 9222', hypothesis: 'Start Chrome with --remote-debugging-port=9222', status: 'OPEN' }],
+    };
+    emit({ type: 'STATE_DELTA', delta: [{ op: 'add' as const, path: '/dqi', value: fallback }] });
+    emit({ type: 'STEP_FINISHED', stepName: 'verify' });
+    return fallback;
+  }
 
   let bestDqi: DashboardDqi | null = null;
 

@@ -56,6 +56,12 @@ function ControlRoomApp() {
           <div className="stage-badge" data-stage={state.stage}>
             {state.stage}
           </div>
+          {state.stage === 'done' && (
+            <div className="runtime-badge">
+              <span className="runtime-badge-dot" />
+              Generated at runtime · {new Date().toLocaleTimeString()}
+            </div>
+          )}
           <div className="theme-toggle">
             {THEMES.map(t => (
               <button
