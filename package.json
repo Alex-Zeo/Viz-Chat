@@ -10,7 +10,8 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "build": "vite build",
-    "start": "tsx --env-file .env server/index.ts"
+    "start": "tsx --env-file .env server/index.ts",
+    "generate-logo": "tsx --env-file .env scripts/generate-logo.ts"
   },
   "dependencies": {
     "@a2ui/react": "^0.9.1",
