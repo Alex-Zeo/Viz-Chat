@@ -47,6 +47,7 @@ function ControlRoomApp() {
             {THEMES.map(t => (
               <button
                 key={t.id}
+                type="button"
                 className={`theme-dot${theme === t.id ? ' active' : ''}`}
                 style={{ '--dot-color': t.accent } as React.CSSProperties}
                 onClick={() => setTheme(t.id)}
