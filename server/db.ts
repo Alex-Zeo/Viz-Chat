@@ -220,8 +220,12 @@ export function getDataSlice(
           `Invalid column name: "${col}" for table "${safeTable}"`
         );
       }
-      whereClauses += ` AND ${col} = ?`;
-      bindings.push(val);
+      if (val === '' || val === 'null' || val === 'NULL') {
+        whereClauses += ` AND ${col} IS NULL`;
+      } else {
+        whereClauses += ` AND ${col} = ?`;
+        bindings.push(val);
+      }
     }
   }
 

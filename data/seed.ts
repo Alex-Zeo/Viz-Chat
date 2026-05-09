@@ -722,6 +722,29 @@ async function main() {
   await seedFlights();
   seedTradeWar();
 
+  // Compute targets: previous period value * growth factor
+  const LOWER_IS_BETTER = new Set(['avg_delivery_days', 'cancellation_rate', 'avg_arrival_delay']);
+  console.log('Computing targets...');
+  const allTs = db.prepare(
+    'SELECT id, company_id, metric, segment, period, value FROM time_series ORDER BY company_id, metric, segment, period'
+  ).all() as Array<{ id: number; company_id: number; metric: string; segment: string | null; period: string; value: number }>;
+
+  const updateTarget = db.prepare('UPDATE time_series SET target = ? WHERE id = ?');
+  db.transaction(() => {
+    let prev: typeof allTs[0] | null = null;
+    for (const row of allTs) {
+      if (prev && prev.company_id === row.company_id && prev.metric === row.metric
+        && prev.segment === row.segment) {
+        const factor = LOWER_IS_BETTER.has(row.metric) ? 0.95 : 1.05;
+        updateTarget.run(round2(prev.value * factor), row.id);
+      }
+      prev = row;
+    }
+  })();
+
+  const { tgt } = db.prepare('SELECT COUNT(*) as tgt FROM time_series WHERE target IS NOT NULL').get() as { tgt: number };
+  console.log('  Targets set: ' + tgt + '/' + allTs.length);
+
   console.log('\n--- Row Counts ---');
   for (const table of ['companies', 'time_series', 'breakdowns', 'flows', 'entities', 'distributions', 'events', 'geo_metrics']) {
     const { cnt } = db.prepare('SELECT COUNT(*) as cnt FROM ' + table).get() as { cnt: number };
