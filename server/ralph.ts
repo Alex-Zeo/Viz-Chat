@@ -21,6 +21,46 @@ const REGRESSION_THRESHOLD = 0.05;
 const MAX_STAGNATION = 2;
 const MAX_TYPE_REJECTIONS = 3;
 
+function buildFallbackConfig(spec: AgentSpec): object {
+  const { vizType, query } = spec;
+  const rows = Array.isArray(spec.dataSlice)
+    ? (spec.dataSlice as Record<string, unknown>[])
+    : [];
+  const echartsType = vizType.echartsType;
+
+  const labelKey = Object.keys(rows[0] ?? {}).find(k =>
+    !['company_id', 'id', 'value', 'amount'].includes(k),
+  ) ?? 'category';
+  const valueKey = Object.keys(rows[0] ?? {}).find(k =>
+    ['value', 'amount'].includes(k),
+  ) ?? 'value';
+  const sliced = rows.slice(0, 20);
+  const labels = sliced.map(r => String(r[labelKey] ?? ''));
+  const nums = sliced.map(r => Number(r[valueKey] ?? 0));
+
+  if (['pie', 'funnel'].includes(echartsType)) {
+    return {
+      title: { text: `${vizType.name} — ${query.rawQuery}`, textStyle: { color: '#f1f5f9', fontSize: 13 } },
+      series: [{ type: echartsType, data: labels.map((n, i) => ({ name: n, value: nums[i] })) }],
+    };
+  }
+
+  if (echartsType === 'gauge') {
+    return {
+      title: { text: vizType.name, textStyle: { color: '#f1f5f9', fontSize: 13 } },
+      series: [{ type: 'gauge', data: [{ value: nums[0] ?? 0 }] }],
+    };
+  }
+
+  return {
+    title: { text: `${vizType.name} — ${query.rawQuery}`, textStyle: { color: '#f1f5f9', fontSize: 13 } },
+    tooltip: { trigger: 'axis' },
+    xAxis: { type: 'category', data: labels },
+    yAxis: { type: 'value' },
+    series: [{ type: echartsType, data: nums }],
+  };
+}
+
 function configHash(config: object): string {
   return createHash('md5').update(JSON.stringify(config)).digest('hex').slice(0, 12);
 }
@@ -66,6 +106,7 @@ export async function runRalphLoop(
       ({ config: currentConfig, typeCompliant: lastTypeCompliant } = await generateConfig(
         spec,
         [`CRITICAL: series[].type MUST be "${vizType.echartsType}". Your previous output used a different type. Fix this.`],
+        currentConfig!,
       ));
     }
 
@@ -85,9 +126,16 @@ export async function runRalphLoop(
         ({ config: currentConfig, typeCompliant: lastTypeCompliant } = await generateConfig(
           spec,
           [`CRITICAL: series[].type MUST be "${vizType.echartsType}". You keep producing the wrong type. This is iteration ${iteration} — get it right.`],
+          currentConfig!,
         ));
         emit({ type: 'STEP_FINISHED', stepName: `${agentId}-iter-${iteration}` });
         continue;
+      }
+
+      if (!lastTypeCompliant) {
+        emitMessage(emit, `${agentId} iter ${iteration}: type rejection budget exhausted (${MAX_TYPE_REJECTIONS}/${MAX_TYPE_REJECTIONS}). Using deterministic fallback.`, toolEmitters, agentId);
+        currentConfig = buildFallbackConfig(spec);
+        lastTypeCompliant = true;
       }
 
       const hash = configHash(currentConfig!);

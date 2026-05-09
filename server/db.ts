@@ -130,6 +130,10 @@ export interface KpiContext {
   previousPeriod: string | null;
   momDelta: number | null;
   momPct: number | null;
+  yoyValue: number | null;
+  yoyPeriod: string | null;
+  yoyDelta: number | null;
+  yoyPct: number | null;
   target: number | null;
 }
 
@@ -157,6 +161,10 @@ export function getKpiContext(companyId: number): KpiContext[] {
     const current = metricRows[0];
     const previous = metricRows.length >= 2 ? metricRows[1] : null;
 
+    const [yyyy, mm] = current.period.split('-');
+    const yoyPeriod = `${Number(yyyy) - 1}-${mm}`;
+    const yoyRow = metricRows.find(r => r.period === yoyPeriod) ?? null;
+
     results.push({
       metric,
       currentValue: current.value,
@@ -166,6 +174,12 @@ export function getKpiContext(companyId: number): KpiContext[] {
       momDelta: previous ? current.value - previous.value : null,
       momPct: previous && previous.value !== 0
         ? ((current.value - previous.value) / Math.abs(previous.value)) * 100
+        : null,
+      yoyValue: yoyRow?.value ?? null,
+      yoyPeriod: yoyRow ? yoyPeriod : null,
+      yoyDelta: yoyRow ? current.value - yoyRow.value : null,
+      yoyPct: yoyRow && yoyRow.value !== 0
+        ? ((current.value - yoyRow.value) / Math.abs(yoyRow.value)) * 100
         : null,
       target: current.target,
     });

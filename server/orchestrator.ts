@@ -499,6 +499,9 @@ export async function runOrchestrator(
     if (isKpiType && kpiContext.length > 0) {
       (dataSlice as any)._kpiContext = kpiContext;
       kpiGoals.push('Include MoM (month-over-month) delta values from _kpiContext. Show the change as +/- percentage.');
+      if (kpiContext.some(k => k.yoyValue !== null)) {
+        kpiGoals.push('Include YoY (year-over-year) delta values from _kpiContext when yoyValue is not null. Show as +/- percentage alongside MoM.');
+      }
       if (kpiContext.some(k => k.target !== null)) {
         kpiGoals.push('Show target comparison when target data is available.');
       }
