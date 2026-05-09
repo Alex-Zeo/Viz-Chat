@@ -27,6 +27,8 @@ export interface VizType {
   echartsType: string;
   whenToUse: string;
   whenToAvoid: string;
+  base: boolean;
+  promotesTo?: string[];
   dataRequirements: {
     minSeries: number;
     maxSeries?: number;

@@ -155,24 +155,7 @@ function enforceSeriesType(config: any, expectedType: string): any {
   if (Array.isArray(config.series)) {
     for (const s of config.series) {
       if (s && typeof s === 'object' && s.type && s.type !== expectedType) {
-        // Allow compatible types (e.g. bar agent can use 'line' for trend overlay)
-        const compatible: Record<string, string[]> = {
-          bar: ['bar', 'line'],
-          line: ['line', 'bar'],
-          scatter: ['scatter', 'effectScatter'],
-          radar: ['radar'],
-          gauge: ['gauge'],
-          pie: ['pie'],
-          sankey: ['sankey'],
-          funnel: ['funnel'],
-          heatmap: ['heatmap'],
-          treemap: ['treemap'],
-          sunburst: ['sunburst'],
-        };
-        const allowed = compatible[expectedType] ?? [expectedType];
-        if (!allowed.includes(s.type)) {
-          s.type = expectedType;
-        }
+        s.type = expectedType;
       }
     }
   }
@@ -331,9 +314,8 @@ function parseQueryLocal(query: string): ParsedQuery {
       intents.push(intent);
     }
   }
-  // Default to performance if no intents detected
   if (intents.length === 0) {
-    intents.push('performance');
+    intents.push('comparison');
   }
 
   // Detect entities: known keywords + capitalized words (proper nouns)

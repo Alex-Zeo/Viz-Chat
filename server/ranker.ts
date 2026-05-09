@@ -13,7 +13,7 @@ const INTENT_CATEGORY_AFFINITY: Record<string, Record<string, number>> = {
   relationship: { relationship: 1.0, distribution: 0.4, heatmap: 0.5, trends: 0.2 },
   risk:         { distribution: 0.8, gauge: 0.7, trends: 0.5, relationship: 0.4, heatmap: 0.3 },
   flow:         { flow: 1.0, composition: 0.3, comparison: 0.2 },
-  performance:  { gauge: 0.8, trends: 0.7, comparison: 0.6, distribution: 0.4, heatmap: 0.2 },
+  performance:  { trends: 0.7, comparison: 0.6, distribution: 0.4, gauge: 0.3, heatmap: 0.2 },
   geographic:   { geographic: 1.0, geo: 1.0, comparison: 0.3, heatmap: 0.3 },
 };
 
@@ -296,8 +296,9 @@ export function rankVizTypes(
   catalog: VizType[] = VIZ_CATALOG,
   topN: number = 4
 ): VizScore[] {
+  const baseTypes = catalog.filter(v => v.base);
   type Candidate = { vizType: VizType; relevance: number; fit: number; avoidance: number; intentPenalty: number };
-  const candidates: Candidate[] = catalog.map(viz => ({
+  const candidates: Candidate[] = baseTypes.map(viz => ({
     vizType: viz,
     relevance: scoreRelevance(query, viz),
     fit: scoreFit(data, viz),

@@ -11,7 +11,7 @@ const CATEGORY_GOALS: Record<string, (entity: string) => string> = {
   heatmap: (e) => `Show ${e} intensity across two dimensions`,
 };
 
-const DEFAULT_CATEGORIES = ['trends', 'comparison', 'composition', 'gauge'];
+const DEFAULT_CATEGORIES = ['trends', 'comparison', 'composition', 'distribution'];
 
 export function buildDimensions(query: ParsedQuery): Dimension[] {
   const { entities, intents } = query;
