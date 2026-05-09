@@ -4,6 +4,7 @@ data/demo.db
 data/demo.db-shm
 data/demo.db-wal
 *.png
+!docs/*.png
 screenshots/
 .chrome-profile/
 .env
