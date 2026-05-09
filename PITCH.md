@@ -19,7 +19,7 @@ Viz-Chat is a self-assembling data dashboard where you ask a question and 4 para
 
 ## Tech Stack
 - CopilotKit + AG-UI + A2UI (chat, streaming, inline rendering)
-- Claude Sonnet 4.6 (ECharts config generation + synthesis)
+- Gemini 2.0 Flash (ECharts config generation + synthesis)
 - Puppeteer/CDP (headless Chrome rendering + verify stage)
 - ECharts 5.6 (visualization engine)
 - Express + Vite + React + TypeScript

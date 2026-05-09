@@ -1,5 +1,5 @@
 import { v4 as uuid } from 'uuid';
-import Anthropic from '@anthropic-ai/sdk';
+import { GoogleGenerativeAI } from '@google/generative-ai';
 import type { ParsedQuery, AgentSpec, EmitFn, VizType, DataProfile, DashboardDqi, ControlRoomState, WireFrame, AgentStatus } from './types.js';
 import { getCompanyBySlug, getDataProfile, getDataSlice, getKpiContext } from './db.js';
 import { rankVizTypes } from './ranker.js';
@@ -39,8 +39,9 @@ const ENTITY_KEYWORDS = [
   'inventory', 'orders', 'shipments', 'returns', 'satisfaction',
 ];
 
-// ── Claude client ───────────────────────────────────────────────────────
-const anthropic = new Anthropic();
+// ── Gemini client ───────────────────────────────────────────────────────
+const genAI = new GoogleGenerativeAI(process.env.GEMINI_API_KEY ?? '');
+const gemini = genAI.getGenerativeModel({ model: 'gemini-2.0-flash' });
 
 // ── Format large numbers for gauge display ─────────────────────────────
 function formatGaugeValue(raw: number): { display: number; max: number } {
@@ -250,14 +251,13 @@ Goals: ${spec.goals.join('; ')}`;
 
   // Retry once on parse failure
   for (let attempt = 0; attempt < 2; attempt++) {
-    const response = await anthropic.messages.create({
-      model: 'claude-sonnet-4-6',
-      max_tokens: 4096,
-      system: systemPrompt,
-      messages: [{ role: 'user', content: userPrompt }],
+    const result = await gemini.generateContent({
+      contents: [{ role: 'user', parts: [{ text: userPrompt }] }],
+      systemInstruction: { role: 'model', parts: [{ text: systemPrompt }] },
+      generationConfig: { maxOutputTokens: 4096 },
     });
 
-    const text = response.content[0].type === 'text' ? response.content[0].text : '';
+    const text = result.response.text();
     try {
       const clean = text.replace(/```(?:json)?\n?/g, '').replace(/\n?```$/g, '').trim();
       const rawConfig = JSON.parse(clean);
@@ -273,7 +273,7 @@ Goals: ${spec.goals.join('; ')}`;
   return { config: humanizeConfig(buildFallbackFromData(spec)), typeCompliant: false };
 }
 
-// ── Generate synthesis narrative via Claude ──────────────────────────────
+// ── Generate synthesis narrative via Gemini ──────────────────────────────
 async function generateSynthesis(
   query: string,
   companyName: string,
@@ -285,21 +285,17 @@ async function generateSynthesis(
     return `- ${s.vizType.name}: PQI ${best?.eval.pqi.toFixed(2) ?? 'N/A'}`;
   }).join('\n');
 
-  const response = await anthropic.messages.create({
-    model: 'claude-sonnet-4-6',
-    max_tokens: 512,
-    messages: [{
-      role: 'user',
-      content: `You are analyzing ${companyName}'s data. The user asked: "${query}"
+  const result = await gemini.generateContent({
+    contents: [{ role: 'user', parts: [{ text: `You are analyzing ${companyName}'s data. The user asked: "${query}"
 
 Four visualizations were built:
 ${panelSummaries}
 
-Write a concise 2-3 sentence synthesis answering the user's question based on what these visualizations would reveal. Be specific about insights, not about the charts themselves. Write in plain text — no markdown, no headings, no bold/italic formatting.`,
-    }],
+Write a concise 2-3 sentence synthesis answering the user's question based on what these visualizations would reveal. Be specific about insights, not about the charts themselves. Write in plain text — no markdown, no headings, no bold/italic formatting.` }] }],
+    generationConfig: { maxOutputTokens: 512 },
   });
 
-  return response.content[0].type === 'text' ? response.content[0].text : 'Analysis complete.';
+  return result.response.text() || 'Analysis complete.';
 }
 
 // ── Helper: emit a text message triplet ──────────────────────────────────

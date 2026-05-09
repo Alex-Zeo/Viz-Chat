@@ -1,8 +1,9 @@
-import Anthropic from '@anthropic-ai/sdk';
+import { GoogleGenerativeAI } from '@google/generative-ai';
 import { readFileSync } from 'fs';
 import type { PanelEval } from './types.js';
 
-const client = new Anthropic();
+const genAI = new GoogleGenerativeAI(process.env.GEMINI_API_KEY ?? '');
+const gemini = genAI.getGenerativeModel({ model: 'gemini-2.0-flash' });
 
 export async function runVisionEval(
   screenshotPath: string,
@@ -17,31 +18,17 @@ export async function runVisionEval(
   // 2. Build adversarial evaluation prompt
   const prompt = buildEvalPrompt(query, vizTypeName);
 
-  // 3. Call Claude Sonnet with vision
-  const response = await client.messages.create({
-    model: 'claude-sonnet-4-6',
-    max_tokens: 1024,
-    messages: [{
-      role: 'user',
-      content: [
-        {
-          type: 'image',
-          source: {
-            type: 'base64',
-            media_type: 'image/png',
-            data: base64Image,
-          },
-        },
-        {
-          type: 'text',
-          text: prompt,
-        },
-      ],
-    }],
+  // 3. Call Gemini with vision
+  const result = await gemini.generateContent({
+    contents: [{ role: 'user', parts: [
+      { inlineData: { data: base64Image, mimeType: 'image/png' } },
+      { text: prompt },
+    ] }],
+    generationConfig: { maxOutputTokens: 1024 },
   });
 
-  // 4. Parse response — extract JSON from Claude's response
-  const parsed = parseEvalResponse(response);
+  // 4. Parse response
+  const parsed = parseEvalResponse(result.response.text());
 
   // 5. Calculate PQI
   const pqi = 0.25 * parsed.Q + 0.20 * parsed.D + 0.20 * parsed.F
@@ -99,17 +86,12 @@ interface ParsedPillars {
   fixes: string[];
 }
 
-function parseEvalResponse(response: Anthropic.Message): ParsedPillars {
-  // Extract text content from the response
-  const textBlock = response.content.find(
-    (block): block is Anthropic.TextBlock => block.type === 'text'
-  );
+function parseEvalResponse(rawResponse: string): ParsedPillars {
+  const rawText = rawResponse.trim();
 
-  if (!textBlock) {
-    return defaultPillars('No text block in response');
+  if (!rawText) {
+    return defaultPillars('Empty response');
   }
-
-  const rawText = textBlock.text.trim();
 
   // Strip potential markdown code fences (```json ... ```)
   const jsonText = rawText
