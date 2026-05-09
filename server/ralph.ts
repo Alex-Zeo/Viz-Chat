@@ -19,6 +19,7 @@ const CONVERGENCE_PQI = 0.72;
 const MIN_PILLAR = 0.50;
 const REGRESSION_THRESHOLD = 0.05;
 const MAX_STAGNATION = 2;
+const MAX_TYPE_REJECTIONS = 3;
 
 function configHash(config: object): string {
   return createHash('md5').update(JSON.stringify(config)).digest('hex').slice(0, 12);
@@ -56,7 +57,17 @@ export async function runRalphLoop(
       toolCallStarted = true;
     }
 
+    let typeRejections = 0;
     ({ config: currentConfig, typeCompliant: lastTypeCompliant } = await generateConfig(spec));
+
+    if (!lastTypeCompliant) {
+      typeRejections++;
+      emitMessage(emit, `${agentId} initial config rejected: wrong series type. Regenerating (${typeRejections}/${MAX_TYPE_REJECTIONS}).`, toolEmitters, agentId);
+      ({ config: currentConfig, typeCompliant: lastTypeCompliant } = await generateConfig(
+        spec,
+        [`CRITICAL: series[].type MUST be "${vizType.echartsType}". Your previous output used a different type. Fix this.`],
+      ));
+    }
 
     for (let iteration = 1; iteration <= MAX_ITERATIONS; iteration++) {
       emit({ type: 'STEP_STARTED', stepName: `${agentId}-iter-${iteration}` });
@@ -68,7 +79,17 @@ export async function runRalphLoop(
         typeCompliant: lastTypeCompliant,
       });
 
-      // Stagnation detection: if config hash repeats, force divergent regeneration
+      if (!lastTypeCompliant && typeRejections < MAX_TYPE_REJECTIONS) {
+        typeRejections++;
+        emitMessage(emit, `${agentId} iter ${iteration}: wrong series type. Rejecting and regenerating (${typeRejections}/${MAX_TYPE_REJECTIONS}).`, toolEmitters, agentId);
+        ({ config: currentConfig, typeCompliant: lastTypeCompliant } = await generateConfig(
+          spec,
+          [`CRITICAL: series[].type MUST be "${vizType.echartsType}". You keep producing the wrong type. This is iteration ${iteration} — get it right.`],
+        ));
+        emit({ type: 'STEP_FINISHED', stepName: `${agentId}-iter-${iteration}` });
+        continue;
+      }
+
       const hash = configHash(currentConfig!);
       if (seenHashes.has(hash)) {
         stagnationCount++;
@@ -102,16 +123,12 @@ export async function runRalphLoop(
 
       let eval_: PanelEval;
 
-      const effectiveMechanical = lastTypeCompliant
-        ? domResult.mechanicalScore
-        : Math.min(domResult.mechanicalScore, 0.5);
-
-      if (effectiveMechanical < 0.6) {
+      if (domResult.mechanicalScore < 0.6) {
         eval_ = {
-          pqi: effectiveMechanical * 0.5,
-          pillars: { Q: 0.3, D: 0.3, F: effectiveMechanical, I: 0.2, A: 0.3, P: 0.2 },
-          fixes: lastTypeCompliant ? domResult.fixes : [`Series type must be "${vizType.echartsType}" — LLM produced wrong type`, ...domResult.fixes],
-          mechanicalScore: effectiveMechanical,
+          pqi: domResult.mechanicalScore * 0.5,
+          pillars: { Q: 0.3, D: 0.3, F: domResult.mechanicalScore, I: 0.2, A: 0.3, P: 0.2 },
+          fixes: domResult.fixes,
+          mechanicalScore: domResult.mechanicalScore,
           tier: 'dom',
           typeCompliant: lastTypeCompliant,
         };
@@ -153,10 +170,6 @@ export async function runRalphLoop(
       eval_.tier = 'both';
       eval_.mechanicalScore = domResult.mechanicalScore;
       eval_.typeCompliant = lastTypeCompliant;
-      if (!lastTypeCompliant) {
-        eval_.fixes = [`Series type must be "${vizType.echartsType}" — LLM produced wrong type`, ...eval_.fixes];
-        eval_.pqi = Math.min(eval_.pqi, 0.45);
-      }
 
       const frame: Frame = {
         iteration,

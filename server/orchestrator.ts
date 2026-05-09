@@ -1,8 +1,9 @@
 import { v4 as uuid } from 'uuid';
 import Anthropic from '@anthropic-ai/sdk';
 import type { ParsedQuery, AgentSpec, EmitFn, VizType, DataProfile, DashboardDqi, ControlRoomState, WireFrame, AgentStatus } from './types.js';
-import { getCompanyBySlug, getDataProfile, getDataSlice } from './db.js';
+import { getCompanyBySlug, getDataProfile, getDataSlice, getKpiContext } from './db.js';
 import { rankVizTypes } from './ranker.js';
+import { promoteVizTypes } from './promote.js';
 import { DESIGN_TOKENS_CSS } from './design-tokens.js';
 import { runRalphLoop } from './ralph.js';
 import { createToolEmitters } from './agent.js';
@@ -472,7 +473,8 @@ export async function runOrchestrator(
   state.stage = 'ranking';
   emitSnapshot();
   emit({ type: 'STEP_STARTED', stepName: 'rank' });
-  const ranked = rankVizTypes(parsed, profile, undefined, 4);
+  const baseRanked = rankVizTypes(parsed, profile, undefined, 4);
+  const ranked = promoteVizTypes(baseRanked, profile, parsed);
   emitText(
     emit,
     `Ranked visualizations:\n${ranked.map((r, i) => `${i + 1}. ${r.vizType.name} (score: ${r.total.toFixed(2)})`).join('\n')}`,
@@ -482,12 +484,24 @@ export async function runOrchestrator(
   // STAGE 4: ASSIGN
   state.stage = 'assigning';
   emit({ type: 'STEP_STARTED', stepName: 'assign' });
+  const kpiContext = profile.tables.includes('time_series') ? getKpiContext(company.id) : [];
+
   const specs: AgentSpec[] = ranked.map((r, i) => {
     const table = selectTableForViz(r.vizType, profile);
     let dataSlice = getDataSlice(company.id, table) as unknown as Record<string, unknown>;
 
     if (table === 'geo_metrics' && r.vizType.echartsType !== 'bar' && (r.vizType.id === 'bubble-map' || r.vizType.id === 'flow-map')) {
       dataSlice = transformGeoForMap(dataSlice as unknown as Array<Record<string, unknown>>);
+    }
+
+    const isKpiType = r.vizType.category === 'gauge';
+    const kpiGoals: string[] = [];
+    if (isKpiType && kpiContext.length > 0) {
+      (dataSlice as any)._kpiContext = kpiContext;
+      kpiGoals.push('Include MoM (month-over-month) delta values from _kpiContext. Show the change as +/- percentage.');
+      if (kpiContext.some(k => k.target !== null)) {
+        kpiGoals.push('Show target comparison when target data is available.');
+      }
     }
 
     return {
@@ -499,6 +513,7 @@ export async function runOrchestrator(
         `Visualize using ${r.vizType.name}`,
         ...(r.dimensionId ? [`Dimension: ${r.dimensionId}`] : []),
         ...(r.dimensionGoal ? [r.dimensionGoal] : []),
+        ...kpiGoals,
       ],
       designTokens: DESIGN_TOKENS_CSS,
       query: parsed,

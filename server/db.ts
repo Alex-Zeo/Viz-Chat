@@ -122,6 +122,58 @@ export function getDataProfile(companyId: number): DataProfile {
   };
 }
 
+export interface KpiContext {
+  metric: string;
+  currentValue: number;
+  currentPeriod: string;
+  previousValue: number | null;
+  previousPeriod: string | null;
+  momDelta: number | null;
+  momPct: number | null;
+  target: number | null;
+}
+
+export function getKpiContext(companyId: number): KpiContext[] {
+  const database = getDb();
+  const rows = database
+    .prepare(
+      `SELECT metric, period, value, target, segment
+       FROM time_series
+       WHERE company_id = ? AND segment IS NULL
+       ORDER BY metric, period DESC`
+    )
+    .all(companyId) as Array<{ metric: string; period: string; value: number; target: number | null; segment: string | null }>;
+
+  const byMetric = new Map<string, typeof rows>();
+  for (const row of rows) {
+    const existing = byMetric.get(row.metric) ?? [];
+    existing.push(row);
+    byMetric.set(row.metric, existing);
+  }
+
+  const results: KpiContext[] = [];
+  for (const [metric, metricRows] of byMetric) {
+    if (metricRows.length === 0) continue;
+    const current = metricRows[0];
+    const previous = metricRows.length >= 2 ? metricRows[1] : null;
+
+    results.push({
+      metric,
+      currentValue: current.value,
+      currentPeriod: current.period,
+      previousValue: previous?.value ?? null,
+      previousPeriod: previous?.period ?? null,
+      momDelta: previous ? current.value - previous.value : null,
+      momPct: previous && previous.value !== 0
+        ? ((current.value - previous.value) / Math.abs(previous.value)) * 100
+        : null,
+      target: current.target,
+    });
+  }
+
+  return results;
+}
+
 export function getDataSlice(
   companyId: number,
   table: string,
