@@ -258,6 +258,9 @@ export async function runRalphLoop(
 
         const domDiag = buildDiagnostics(agentId, iteration, eval_, domResult.fixes, previousFixes, wasStagnant);
         emit({ type: 'CUSTOM', name: 'iteration_diagnostics', value: domDiag });
+        if (toolEmitters) {
+          toolEmitters.emitToolChunk(agentId, `\niter ${iteration}: PQI ${eval_.pqi.toFixed(2)} (${eval_.tier}) ${domResult.fixes[0] ?? ''}`);
+        }
 
         await updateFooter(conn, iteration, MAX_ITERATIONS, eval_.pqi, eval_.pillars, 'building', domResult.fixes[0]);
 
@@ -320,6 +323,9 @@ export async function runRalphLoop(
 
       const visionDiag = buildDiagnostics(agentId, iteration, eval_, eval_.fixes, previousFixes, wasStagnant);
       emit({ type: 'CUSTOM', name: 'iteration_diagnostics', value: visionDiag });
+      if (toolEmitters) {
+        toolEmitters.emitToolChunk(agentId, `\niter ${iteration}: PQI ${eval_.pqi.toFixed(2)} (${eval_.tier}) ${eval_.fixes[0] ?? ''}`);
+      }
 
       await updateFooter(conn, iteration, MAX_ITERATIONS, eval_.pqi, eval_.pillars, 'building', eval_.fixes[0]);
 
