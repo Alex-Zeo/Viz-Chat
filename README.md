@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="assets/logo/final/logomark-512.png" alt="Viz-Chat Logo" width="256" />
+</p>
+
 # Control Room
 
 **Ask a question. Get a dashboard. Watch it grade itself.**
